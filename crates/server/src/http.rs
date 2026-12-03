@@ -9,7 +9,7 @@ use axum::{
     routing::get,
 };
 use serde::Serialize;
-use tablr_platform::db::{self, PgPool};
+use tablr_platform::db::Db;
 use tower_http::{
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
     trace::TraceLayer,
@@ -27,7 +27,7 @@ struct ApiDoc;
 /// Shared by every request handler.
 #[derive(Clone)]
 pub struct AppState {
-    pub db: PgPool,
+    pub db: Db,
 }
 
 /// The whole application: API routes, the OpenAPI document and request logging.
@@ -89,7 +89,7 @@ struct Health {
     )
 )]
 async fn health(State(state): State<AppState>) -> (StatusCode, Json<Health>) {
-    if db::is_reachable(&state.db).await {
+    if state.db.is_reachable().await {
         (StatusCode::OK, Json(Health { status: "ok" }))
     } else {
         tracing::warn!("health check: database unreachable");
@@ -123,7 +123,9 @@ mod tests {
             .acquire_timeout(std::time::Duration::from_secs(1))
             .connect_lazy("postgres://nobody@127.0.0.1:1/none")
             .unwrap();
-        AppState { db }
+        AppState {
+            db: Db::from_pool(db),
+        }
     }
 
     async fn get_json_with(state: AppState, uri: &str) -> (StatusCode, Value) {
@@ -144,9 +146,15 @@ mod tests {
     }
 
     #[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
-    async fn health_answers_ok_when_the_database_answers(db: PgPool) {
+    async fn health_answers_ok_when_the_database_answers(pool: sqlx::PgPool) {
         assert_eq!(
-            get_json_with(AppState { db }, "/health").await,
+            get_json_with(
+                AppState {
+                    db: Db::from_pool(pool)
+                },
+                "/health"
+            )
+            .await,
             (StatusCode::OK, serde_json::json!({ "status": "ok" }))
         );
     }

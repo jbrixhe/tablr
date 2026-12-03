@@ -1,4 +1,4 @@
-use tablr_platform::db;
+use tablr_platform::db::Db;
 use tablr_server::{
     config::Config,
     http::{self, AppState},
@@ -21,14 +21,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
     telemetry::init(config.log_format);
 
-    let pool = db::connect(config.database_url.expose()).await?;
-    db::migrate(&pool).await?;
+    let db = Db::connect(config.database_url.expose()).await?;
+    db.migrate().await?;
     tracing::info!("database ready");
 
     let listener = TcpListener::bind(config.listen_addr).await?;
     tracing::info!(addr = %config.listen_addr, "listening");
 
-    axum::serve(listener, http::app(AppState { db: pool }))
+    axum::serve(listener, http::app(AppState { db }))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 

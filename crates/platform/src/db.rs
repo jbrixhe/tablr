@@ -1,4 +1,5 @@
-//! Database access: one PostgreSQL database, one migration stream.
+//! Database access: one PostgreSQL database, one migration stream, and
+//! transactions scoped to a Restaurant (ADR 0005).
 //!
 //! Migrations live in `migrations/` at the repository root and are embedded in
 //! the binary. Tests get their own database each with
@@ -7,28 +8,88 @@
 use std::time::Duration;
 
 pub use sqlx::PgPool;
-use sqlx::{migrate::Migrator, postgres::PgPoolOptions};
+use sqlx::{Postgres, Transaction, migrate::Migrator, postgres::PgPoolOptions};
+
+use crate::actor::{Actor, Privileged};
 
 /// Every migration, embedded at compile time.
 pub static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 
-/// Opens a pool to `url`. Fails fast if the database is unreachable.
-pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
-    PgPoolOptions::new()
-        .max_connections(10)
-        .acquire_timeout(Duration::from_secs(5))
-        .connect(url)
-        .await
+/// A transaction from [`Db::begin`] or [`Db::begin_privileged`].
+pub type Tx = Transaction<'static, Postgres>;
+
+/// The database. Modules get transactions only through [`Db::begin`] (one
+/// Restaurant, Row-Level Security applies) or [`Db::begin_privileged`] (all
+/// Restaurants, for an explicit reason).
+#[derive(Clone)]
+pub struct Db {
+    pool: PgPool,
 }
 
-/// Applies the migrations that have not run yet.
-pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
-    MIGRATOR.run(pool).await
+impl Db {
+    /// Opens a pool to `url`. Fails fast if the database is unreachable.
+    pub async fn connect(url: &str) -> Result<Self, sqlx::Error> {
+        let pool = PgPoolOptions::new()
+            .max_connections(10)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect(url)
+            .await?;
+        Ok(Self { pool })
+    }
+
+    /// Wraps an existing pool, e.g. the one `sqlx::test` provides.
+    pub fn from_pool(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// Applies the migrations that have not run yet.
+    pub async fn migrate(&self) -> Result<(), sqlx::migrate::MigrateError> {
+        MIGRATOR.run(&self.pool).await
+    }
+
+    /// Whether the database answers a trivial query.
+    pub async fn is_reachable(&self) -> bool {
+        sqlx::query("SELECT 1").execute(&self.pool).await.is_ok()
+    }
+
+    /// A transaction that sees and changes only `actor`'s Restaurant: it runs as
+    /// `tablr_app`, which Row-Level Security applies to, with
+    /// `app.restaurant_id` set. Both last until the transaction ends.
+    pub async fn begin(&self, actor: &Actor) -> Result<Tx, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET LOCAL ROLE tablr_app")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SELECT set_config('app.restaurant_id', $1, true)")
+            .bind(actor.restaurant.to_string())
+            .execute(&mut *tx)
+            .await?;
+        Ok(tx)
+    }
+
+    /// A transaction across all Restaurants, bypassing Row-Level Security.
+    pub async fn begin_privileged(&self, why: &Privileged) -> Result<Tx, sqlx::Error> {
+        tracing::info!(?why, "privileged database transaction");
+        self.pool.begin().await
+    }
 }
 
-/// Whether the database answers a trivial query.
-pub async fn is_reachable(pool: &PgPool) -> bool {
-    sqlx::query("SELECT 1").execute(pool).await.is_ok()
+/// Tables with a `restaurant_id` column that lack Row-Level Security or the
+/// `restaurant_isolation` policy. Must always be empty (checked in tests).
+pub async fn unisolated_tables(db: &Db) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT c.relname::text
+         FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'restaurant_id' AND NOT a.attisdropped
+         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+           AND (NOT c.relrowsecurity
+                OR NOT EXISTS (SELECT 1 FROM pg_policy p
+                               WHERE p.polrelid = c.oid AND p.polname = 'restaurant_isolation'))
+         ORDER BY 1",
+    )
+    .fetch_all(&db.pool)
+    .await
 }
 
 #[cfg(test)]
@@ -54,7 +115,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        assert!(is_reachable(&pool).await);
+        assert!(Db::from_pool(pool).is_reachable().await);
     }
 
     #[sqlx::test(migrator = "MIGRATOR")]
