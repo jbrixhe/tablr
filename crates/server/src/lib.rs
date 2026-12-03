@@ -1,0 +1,6 @@
+//! Tablr API server: configuration, logging and HTTP wiring. Domain modules are
+//! separate crates under `crates/` (see ADR 0004).
+
+pub mod config;
+pub mod http;
+pub mod telemetry;
