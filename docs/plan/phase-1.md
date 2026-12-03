@@ -69,6 +69,7 @@ Close the open questions and lay the groundwork everything else relies on.
   └── directory/      # public API and Directory
   ```
 
+- **Shared UI package (`packages/ui`):** shadcn/ui components on Base UI primitives with Tailwind v4, and the design tokens as CSS variables (colours, radius, font) so each Restaurant's look is a handful of values. Used by the staff app and the Booking Widget.
 - **Production skeleton:** OVH VPS with the OVH firewall closed, Cloudflare Tunnel for HTTP and SSH (behind Cloudflare Access), PostgreSQL, secrets injected from the secret manager, and a deploy that ships the health endpoint.
 
 **Demo:** `https://api.<domain>/health` answers through the Tunnel; CI is green; the spike verdict is written into ADR 0006.
@@ -112,7 +113,8 @@ The heart of Tablr. Built and tested without any UI.
 ### M4: Guest booking (widget and Booking Link)
 
 - Public booking API: availability, create, and a "manage my booking" token for change and cancel.
-- Booking Widget: React, shipped as a web component in a Shadow DOM, themed with CSS variables per Restaurant, translated, protected by Turnstile; also served as the hosted page behind the Booking Link (date, Party Size, Area and language pre-filled).
+- Booking Widget: React with `packages/ui`, shipped as a web component in a Shadow DOM (its stylesheet injected into the shadow root), themed with CSS variables per Restaurant, translated, protected by Turnstile; also served as the hosted page behind the Booking Link (date, Party Size, Area and language pre-filled).
+- The widget uses no pop-ups: an inline calendar, Party Size as buttons and arrival times as a grid of choices. Pop-ups would render outside the Shadow DOM, and inline controls are simpler on phones and for browser-driving AI agents.
 - `<TablrBooking>` Astro component: widget tag plus schema.org data built from the Restaurant Profile and Weekly Schedule; rebuild webhook (Cloudflare Pages deploy hook) when they change.
 - Rate limiting at the Cloudflare edge.
 
@@ -129,7 +131,7 @@ The heart of Tablr. Built and tested without any UI.
 
 ### M6: Staff app
 
-React app for Managers, Staff and Paired Devices, in the staff languages. The minimal part needed for the pilot cut is listed in [Pilot cut](#pilot-cut); the rest follows it.
+React app (Vite) built with `packages/ui`, for Managers, Staff and Paired Devices, in the staff languages. The minimal part needed for the pilot cut is listed in [Pilot cut](#pilot-cut); the rest follows it.
 
 - Restaurant switcher; day view per Seating with Bookings, Tables and notes.
 - Create a Booking (phone or walk-in), move it to other Tables, confirm or decline Pending Bookings, mark Arrived or No-show, cancel a whole Seating.
