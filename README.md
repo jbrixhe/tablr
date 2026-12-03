@@ -19,6 +19,6 @@ just check      # run everything CI runs
 ```text
 crates/     Rust workspace, one crate per module
 apps/       React apps (staff app, booking widget)
-packages/   Shared JS packages (Astro integration)
+packages/   Shared JS packages (UI components, Astro integration)
 docs/adr/   Architecture decision records
 ```
