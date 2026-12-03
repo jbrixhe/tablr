@@ -18,16 +18,32 @@ flowchart LR
     M0[M0 Foundations] --> M1[M1 Restaurant setup] --> M2[M2 Booking engine]
     M0 --> M3[M3 Identity and access]
     M2 --> M4[M4 Guest booking] --> M5[M5 Notifications]
-    M2 --> M6[M6 Staff app]
-    M3 --> M6
-    M2 --> M7[M7 AI Assistants and Directory]
-    M5 --> M7
-    M5 --> M8[M8 Privacy, operations and pilot]
-    M6 --> M8
+    M2 --> M6a[M6 minimal staff app]
+    M3 --> M6a
+    M5 --> PC{{Pilot cut}}
+    M6a --> PC
+    PC --> M6b[M6 full staff app]
+    PC --> M7[M7 AI Assistants and Directory]
+    M6b --> M8[M8 Privacy, operations and pilot]
     M7 --> M8
 ```
 
-M3 can run alongside M1 and M2 (the engine is tested with test Actors). M4, M6 and M7 can overlap once M2 and M3 are done.
+M3 can run alongside M1 and M2 (the engine is tested with test Actors). M4 and the minimal staff app can overlap once M2 and M3 are done.
+
+## Pilot cut
+
+The smallest release a pilot Restaurant can run real service on, so that it starts taking real Bookings (and we start learning) long before phase 1 is complete.
+
+| From         | In the pilot cut                                                                                                                                                                           | Later in phase 1                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| M0–M5        | Everything                                                                                                                                                                                 |                                                                                      |
+| M6 Staff app | Day view per Seating; create a Booking (phone or walk-in); move it to other Tables; confirm or decline Pending Bookings; mark Arrived or No-show; cancel a Booking; use on a Paired Device | Guest records, settings screens for Managers, Memberships, Paired Devices, Audit Log |
+| M7           |                                                                                                                                                                                            | Everything                                                                           |
+| M8           | Backups with the restore test, alerts, the breach procedure, the data processing agreement signed with the pilot Restaurant                                                                | Anonymisation and Guest deletion, the remaining operations work                      |
+
+Until the settings screens exist, the Agency sets the pilot Restaurant up (Tables, Seatings, Exceptions, rules, pairing its tablet, cancelling a whole Seating) through the API. The job erasing Booking notes 30 days after the visit must ship within 30 days of the pilot's first Booking.
+
+**The pilot cut is done when** the pilot Restaurant has run two weeks of real service with Bookings from its website and by phone, and no Table has been double-booked.
 
 ### M0: Foundations and spikes
 
@@ -113,7 +129,7 @@ The heart of Tablr. Built and tested without any UI.
 
 ### M6: Staff app
 
-React app for Managers, Staff and Paired Devices, in the staff languages.
+React app for Managers, Staff and Paired Devices, in the staff languages. The minimal part needed for the pilot cut is listed in [Pilot cut](#pilot-cut); the rest follows it.
 
 - Restaurant switcher; day view per Seating with Bookings, Tables and notes.
 - Create a Booking (phone or walk-in), move it to other Tables, confirm or decline Pending Bookings, mark Arrived or No-show, cancel a whole Seating.
@@ -134,7 +150,7 @@ React app for Managers, Staff and Paired Devices, in the staff languages.
 
 - **Privacy:** Guests anonymised after 24 months without a Booking (configurable), Booking notes erased 30 days after the visit, "delete this Guest", Audit Log kept 12 months; a data processing agreement for the hosting contract.
 - **Operations:** continuous encrypted backups to another EU provider with object lock, weekly automatic restore test, uptime checks and alerts (errors, failed logins, rate-limit spikes, restore failures, new Agency devices), unattended security updates, Renovate installed, and the one-page breach procedure.
-- **Pilot:** onboard one Restaurant, run a week of real service, fix what it finds.
+- **Pilot:** the pilot Restaurant (live since the pilot cut) runs a week of service on the complete phase 1, including AI Assistant Bookings; fix what it finds.
 
 **Done:** the definition at the top of this plan.
 
@@ -155,17 +171,28 @@ sessions, outbox                                    (platform tables)
 
 Every table holding Restaurant data carries `restaurant_id` and a Row-Level Security policy.
 
-## Not in phase 1
+## After phase 1
 
-Menu (phase 2); payments, card guarantees and deposits; waitlist; SMS, WhatsApp and push notifications; Restaurant groups and shared Guests; outside Channels (Reserve with Google, TheFork); an MCP server; staff PINs; live service tracking (Seated, Left); variable Hold Periods; voice agents.
+Phase 1 fits Restaurants with one sitting per lunch or dinner. What comes next, ranked by value to our client Restaurants:
+
+| #   | Next                         | Why                                                                   | Already prepared                                                   |
+| --- | ---------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 1   | Menu (phase 2)               | Feeds the website, the Directory and AI answers from one place        | The Restaurant Profile is the single source (ADR 0002)             |
+| 2   | Variable Hold Periods        | Opens Tablr to Restaurants that turn Tables several times per Seating | Holds are time ranges; only a new hold rule per Seating (ADR 0001) |
+| 3   | Card guarantees and deposits | For Restaurants where No-shows are costly                             | No-shows are already recorded per Guest                            |
+| 4   | Reserve with Google          | Likely the largest outside source of Bookings                         | A new Channel on the public API                                    |
+| 5   | Waitlist                     | For Restaurants that are often full                                   | Freed Tables already return to sale                                |
+| 6   | SMS reminders                | Read far more than email; a paid extra                                | Notifications go through one outbox                                |
+
+Further out, not planned: other outside Channels (TheFork), an MCP server, Restaurant groups and shared Guests (needs a consent model, ADR 0003), live service tracking and floor plans, staff PINs, push notifications, WhatsApp, voice agents, POS integration.
 
 ## Open decisions
 
-| Decision                                       | Needed by                    |
-| ---------------------------------------------- | ---------------------------- |
-| Market and first languages                     | M0                           |
-| Hosted secret manager                          | M0                           |
-| Rauthy go/no-go (spike)                        | M0                           |
-| Licence for the code                           | Before anything is published |
-| Domain names for the API, staff app and widget | M0 (production skeleton)     |
-| Pilot Restaurant                               | M8, ideally chosen during M1 |
+| Decision                                       | Needed by                           |
+| ---------------------------------------------- | ----------------------------------- |
+| Market and first languages                     | M0                                  |
+| Hosted secret manager                          | M0                                  |
+| Rauthy go/no-go (spike)                        | M0                                  |
+| Licence for the code                           | Before anything is published        |
+| Domain names for the API, staff app and widget | M0 (production skeleton)            |
+| Pilot Restaurant                               | Pilot cut, ideally chosen during M1 |
