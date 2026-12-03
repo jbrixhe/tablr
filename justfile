@@ -1,0 +1,59 @@
+# Run `just` to list recipes. Everything runs inside the Nix dev shell (`direnv allow` or `nix develop`).
+
+default:
+    @just --list
+
+# Start the local PostgreSQL (data in .data/postgres, socket only, no TCP port)
+db:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ ! -d "$PGDATA" ]; then
+        initdb --auth=trust --no-locale --encoding=UTF8 -U postgres "$PGDATA" > /dev/null
+    fi
+    if ! pg_ctl status > /dev/null 2>&1; then
+        pg_ctl start -l "$PGDATA/server.log" -o "-k $PGDATA -c listen_addresses=''" > /dev/null
+    fi
+    psql -U postgres -d postgres -tc "SELECT 1 FROM pg_database WHERE datname = 'tablr'" | grep -q 1 \
+        || createdb -U postgres tablr
+    echo "PostgreSQL running, DATABASE_URL=$DATABASE_URL"
+
+# Stop the local PostgreSQL
+db-stop:
+    pg_ctl stop
+
+# Format every file (Rust, Nix, TOML, JS/TS, Markdown, YAML)
+fmt:
+    treefmt
+
+# Fail if any file is not formatted
+fmt-check:
+    treefmt --ci
+
+# Clippy with warnings as errors
+lint:
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+
+# Rust tests (needs `just db` for database tests)
+test:
+    cargo nextest run --workspace --locked --no-tests=pass
+
+# Known vulnerabilities, licences and sources of Rust dependencies
+deny:
+    cargo deny check
+
+# Compile-time checked queries are up to date (once the first sqlx query exists)
+sqlx-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -d .sqlx ]; then cargo sqlx prepare --workspace --check; else echo "no .sqlx yet, skipping"; fi
+
+# Frontend workspaces: install, lint, typecheck, test, build
+js:
+    pnpm install --frozen-lockfile
+    pnpm run lint
+    pnpm run typecheck
+    pnpm run test
+    pnpm run build
+
+# Everything CI runs
+check: fmt-check lint test deny sqlx-check js

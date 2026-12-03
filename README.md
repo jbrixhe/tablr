@@ -1,1 +1,24 @@
-# tablr
+# Tablr
+
+A table booking engine for restaurants: a Rust API and React apps. See [GLOSSARY.md](GLOSSARY.md) for the domain language and [docs/adr](docs/adr) for the decisions behind the design.
+
+## Getting started
+
+You need [Nix](https://nixos.org/download) (with flakes) and, ideally, [direnv](https://direnv.net).
+
+```sh
+direnv allow    # or: nix develop
+just db         # start a local PostgreSQL (socket only, data in .data/)
+just check      # run everything CI runs
+```
+
+`just` lists every recipe.
+
+## Layout
+
+```text
+crates/     Rust workspace, one crate per module
+apps/       React apps (staff app, booking widget)
+packages/   Shared JS packages (Astro integration)
+docs/adr/   Architecture decision records
+```
