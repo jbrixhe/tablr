@@ -49,8 +49,7 @@ Until the settings screens exist, the Agency sets the pilot Restaurant up (Table
 
 Close the open questions and lay the groundwork everything else relies on.
 
-- **Decisions:** the market and first languages (drives time zones, date formats, translations, the Rauthy check) and the hosted secret manager.
-- **Rauthy spike** (half a day, go/no-go for ADR 0006): passkey-only login against a test client; login page branding and translation in our staff languages; forcing passkey-only for every account; the reset-email flow; recovery options for the Agency account; Rauthy on our Postgres behind the Tunnel.
+- **Rauthy spike** (half a day, go/no-go for ADR 0006): passkey-only login against a test client; login page branding, and the login pages and emails in French and English; forcing passkey-only for every account; the reset-email flow; recovery options for the Agency account; Rauthy on our Postgres behind the Tunnel.
 - **Server skeleton:** axum app, configuration from environment variables only, health endpoint, structured logs that never contain Guest data, OpenAPI generated from the code.
 - **Database foundation:** SQLx with migrations; a test harness giving each test its own database; the `btree_gist` extension.
 - **Isolation foundation (ADR 0005):** the Actor type, setting the current Restaurant at the start of each transaction, the privileged path for the Agency and background jobs, and a cross-Restaurant test harness that later milestones extend with every endpoint.
@@ -70,7 +69,7 @@ Close the open questions and lay the groundwork everything else relies on.
   ```
 
 - **Shared UI package (`packages/ui`):** shadcn/ui components on Base UI primitives with Tailwind v4, and the design tokens as CSS variables (colours, radius, font) so each Restaurant's look is a handful of values. Used by the staff app and the Booking Widget.
-- **Production skeleton:** OVH VPS with the OVH firewall closed, Cloudflare Tunnel for HTTP and SSH (behind Cloudflare Access), PostgreSQL, secrets injected from the secret manager, and a deploy that ships the health endpoint.
+- **Production skeleton:** OVH VPS with the OVH firewall closed, Cloudflare Tunnel for HTTP and SSH (behind Cloudflare Access), PostgreSQL, secrets kept encrypted in the repository with SOPS and age and decrypted on the server at deploy time, and a deploy that ships the health endpoint.
 
 **Demo:** `https://api.<domain>/health` answers through the Tunnel; CI is green; the spike verdict is written into ADR 0006.
 
@@ -78,7 +77,7 @@ Close the open questions and lay the groundwork everything else relies on.
 
 Everything a Restaurant needs to be bookable, managed through the API (the staff app UI comes in M6).
 
-- Restaurants with time zone and languages; Areas; Tables with minimum and maximum Party Size; Table Combinations.
+- Restaurants with time zone (default `Europe/Brussels`) and languages (French and English to start); Areas; Tables with minimum and maximum Party Size; Table Combinations.
 - The Weekly Schedule of Seatings and Schedule Exceptions (closed, or different Seatings for a date or date range).
 - Booking rules: Booking Window, Minimum Notice, Approval Threshold, Change Cutoff.
 - The Restaurant Profile (cuisine, price range, features, description per language) and Directory opt-out.
@@ -188,13 +187,22 @@ Phase 1 fits Restaurants with one sitting per lunch or dinner. What comes next, 
 
 Further out, not planned: other outside Channels (TheFork), an MCP server, Restaurant groups and shared Guests (needs a consent model, ADR 0003), live service tracking and floor plans, staff PINs, push notifications, WhatsApp, voice agents, POS integration.
 
-## Open decisions
+## Decisions
 
-| Decision                                       | Needed by                           |
-| ---------------------------------------------- | ----------------------------------- |
-| Market and first languages                     | M0                                  |
-| Hosted secret manager                          | M0                                  |
-| Rauthy go/no-go (spike)                        | M0                                  |
-| Licence for the code                           | Before anything is published        |
-| Domain names for the API, staff app and widget | M0 (production skeleton)            |
-| Pilot Restaurant                               | Pilot cut, ideally chosen during M1 |
+Settled for phase 1:
+
+| Decision        | Choice                                                                                                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Market          | Belgium: GDPR, `Europe/Brussels` by default, `fr-BE` formats                                                                                                              |
+| First languages | French and English, for Guests and Staff; Dutch is the likely next one                                                                                                    |
+| Secrets         | SOPS with age keys, encrypted in the repository; no secret manager service                                                                                                |
+| Domain          | A dedicated product domain on Cloudflare, separate from the agency's, with `api.`, `app.`, `auth.`, `admin.` and `cdn.`; `auth.` never changes (passkeys are bound to it) |
+
+Still open:
+
+| Decision                | Needed by                           |
+| ----------------------- | ----------------------------------- |
+| The domain name itself  | M0 (production skeleton)            |
+| Rauthy go/no-go (spike) | M0                                  |
+| Licence for the code    | Before anything is published        |
+| Pilot Restaurant        | Pilot cut, ideally chosen during M1 |
