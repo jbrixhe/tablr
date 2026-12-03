@@ -4,11 +4,12 @@ use std::time::Duration;
 
 use axum::{
     Json, Router,
-    extract::{MatchedPath, Request},
-    http::{HeaderName, Response},
+    extract::{MatchedPath, Request, State},
+    http::{HeaderName, Response, StatusCode},
     routing::get,
 };
 use serde::Serialize;
+use tablr_platform::db::{self, PgPool};
 use tower_http::{
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
     trace::TraceLayer,
@@ -23,10 +24,17 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 #[openapi(info(title = "Tablr API"))]
 struct ApiDoc;
 
+/// Shared by every request handler.
+#[derive(Clone)]
+pub struct AppState {
+    pub db: PgPool,
+}
+
 /// The whole application: API routes, the OpenAPI document and request logging.
-pub fn app() -> Router {
+pub fn app(state: AppState) -> Router {
     let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(health))
+        .with_state(state)
         .split_for_parts();
 
     router
@@ -35,7 +43,9 @@ pub fn app() -> Router {
             TraceLayer::new_for_http()
                 .make_span_with(request_span)
                 .on_request(())
-                .on_response(log_response),
+                .on_response(log_response)
+                // log_response already records 5xx statuses; no second line.
+                .on_failure(()),
         )
         .layer(PropagateRequestIdLayer::new(REQUEST_ID))
         .layer(SetRequestIdLayer::new(REQUEST_ID, MakeRequestUuid))
@@ -69,10 +79,27 @@ struct Health {
     status: &'static str,
 }
 
-/// Liveness: the process is up and serving HTTP.
-#[utoipa::path(get, path = "/health", responses((status = 200, body = Health)))]
-async fn health() -> Json<Health> {
-    Json(Health { status: "ok" })
+/// The server is up and its database answers.
+#[utoipa::path(
+    get,
+    path = "/health",
+    responses(
+        (status = 200, description = "Serving", body = Health),
+        (status = 503, description = "The database does not answer", body = Health),
+    )
+)]
+async fn health(State(state): State<AppState>) -> (StatusCode, Json<Health>) {
+    if db::is_reachable(&state.db).await {
+        (StatusCode::OK, Json(Health { status: "ok" }))
+    } else {
+        tracing::warn!("health check: database unreachable");
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(Health {
+                status: "unavailable",
+            }),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -90,8 +117,17 @@ mod tests {
 
     use super::*;
 
-    async fn get_json(uri: &str) -> (StatusCode, Value) {
-        let response = app()
+    /// A pool to a database that does not exist: every query fails fast.
+    fn unreachable_db() -> AppState {
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_secs(1))
+            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+            .unwrap();
+        AppState { db }
+    }
+
+    async fn get_json_with(state: AppState, uri: &str) -> (StatusCode, Value) {
+        let response = app(state)
             .oneshot(Request::get(uri).body(Body::empty()).unwrap())
             .await
             .unwrap();
@@ -103,11 +139,26 @@ mod tests {
         )
     }
 
+    async fn get_json(uri: &str) -> (StatusCode, Value) {
+        get_json_with(unreachable_db(), uri).await
+    }
+
+    #[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+    async fn health_answers_ok_when_the_database_answers(db: PgPool) {
+        assert_eq!(
+            get_json_with(AppState { db }, "/health").await,
+            (StatusCode::OK, serde_json::json!({ "status": "ok" }))
+        );
+    }
+
     #[tokio::test]
-    async fn health_answers_ok() {
+    async fn health_answers_503_when_the_database_is_down() {
         assert_eq!(
             get_json("/health").await,
-            (StatusCode::OK, serde_json::json!({ "status": "ok" }))
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                serde_json::json!({ "status": "unavailable" })
+            )
         );
     }
 
@@ -121,7 +172,7 @@ mod tests {
 
     #[tokio::test]
     async fn responses_carry_a_request_id() {
-        let response = app()
+        let response = app(unreachable_db())
             .oneshot(Request::get("/health").body(Body::empty()).unwrap())
             .await
             .unwrap();
@@ -163,7 +214,7 @@ mod tests {
             "/health?email=marie.dupont@example.com",
             "/guests/marie.dupont@example.com",
         ] {
-            app()
+            app(unreachable_db())
                 .oneshot(Request::get(uri).body(Body::empty()).unwrap())
                 .await
                 .unwrap();
@@ -171,6 +222,7 @@ mod tests {
 
         let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
         assert!(logs.contains(r#""route":"/health""#), "{logs}");
+        assert!(logs.contains(r#""status":503"#), "{logs}");
         assert!(logs.contains(r#""route":"unmatched""#), "{logs}");
         assert!(logs.contains(r#""status":404"#), "{logs}");
         assert!(!logs.contains("marie.dupont"), "{logs}");

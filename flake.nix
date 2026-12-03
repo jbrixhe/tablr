@@ -68,7 +68,7 @@
               export PGDATA="$PWD/.data/postgres"
               export PGHOST="$PGDATA"
               export PGUSER="postgres"
-              export DATABASE_URL="postgres://postgres@/tablr?host=$PGDATA"
+              export DATABASE_URL="postgres://postgres@localhost/tablr?host=$PGDATA"
               export TABLR_LOG_FORMAT="pretty"
             '';
           };

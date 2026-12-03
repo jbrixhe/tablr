@@ -2,13 +2,31 @@
 
 use std::net::SocketAddr;
 
-/// Where the server listens and how it logs.
+/// Where the server listens, how it logs and which database it uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
+    /// `DATABASE_URL`, required.
+    pub database_url: DatabaseUrl,
     /// `TABLR_LISTEN_ADDR`, default `127.0.0.1:8000`.
     pub listen_addr: SocketAddr,
     /// `TABLR_LOG_FORMAT`: `json` (default) or `pretty`.
     pub log_format: LogFormat,
+}
+
+/// A database URL. It can hold a password, so `Debug` never prints it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DatabaseUrl(String);
+
+impl DatabaseUrl {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for DatabaseUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DatabaseUrl(<redacted>)")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +37,8 @@ pub enum LogFormat {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ConfigError {
+    #[error("{0} is not set")]
+    Missing(&'static str),
     #[error("{name} is invalid: {value:?} ({reason})")]
     Invalid {
         name: &'static str,
@@ -35,6 +55,11 @@ impl Config {
 
     /// Reads the configuration through `lookup`, so tests need not touch the environment.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let database_url = lookup("DATABASE_URL")
+            .filter(|v| !v.is_empty())
+            .map(DatabaseUrl)
+            .ok_or(ConfigError::Missing("DATABASE_URL"))?;
+
         let listen_addr = match lookup("TABLR_LISTEN_ADDR") {
             None => SocketAddr::from(([127, 0, 0, 1], 8000)),
             Some(value) => value.parse().map_err(|_| ConfigError::Invalid {
@@ -57,6 +82,7 @@ impl Config {
         };
 
         Ok(Self {
+            database_url,
             listen_addr,
             log_format,
         })
@@ -68,19 +94,24 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    const DB: &str = "postgres://tablr:s3cret@localhost/tablr";
+
+    /// `vars` plus a `DATABASE_URL`, unless `vars` sets one itself.
     fn config(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
-        let vars: HashMap<String, String> = vars
+        let mut vars: HashMap<String, String> = vars
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
+        vars.entry("DATABASE_URL".into()).or_insert(DB.into());
         Config::from_lookup(|name| vars.get(name).cloned())
     }
 
     #[test]
-    fn defaults_when_nothing_is_set() {
+    fn defaults_when_only_the_database_is_set() {
         assert_eq!(
             config(&[]),
             Ok(Config {
+                database_url: DatabaseUrl(DB.into()),
                 listen_addr: "127.0.0.1:8000".parse().unwrap(),
                 log_format: LogFormat::Json,
             })
@@ -114,5 +145,19 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn requires_a_database_url() {
+        assert_eq!(
+            config(&[("DATABASE_URL", "")]),
+            Err(ConfigError::Missing("DATABASE_URL"))
+        );
+    }
+
+    #[test]
+    fn never_prints_the_database_password() {
+        let printed = format!("{:?}", config(&[]).unwrap());
+        assert!(!printed.contains("s3cret"), "{printed}");
     }
 }
