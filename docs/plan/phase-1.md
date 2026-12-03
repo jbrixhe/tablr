@@ -1,0 +1,171 @@
+# Phase 1 plan: reservations
+
+Phase 1 delivers table reservations for our client Restaurants: Guests book through the Booking Widget, Staff through the staff app, and AI Assistants through the public API. Terms follow [GLOSSARY.md](../../GLOSSARY.md); the decisions behind them are in [docs/adr](../adr).
+
+**Phase 1 is done when** a pilot Restaurant runs a real week of service on Tablr: Guests book from its website and through an AI Assistant, Staff take phone bookings and walk-ins, everyone gets the right emails, and no Table is ever double-booked.
+
+## Principles
+
+- **Riskiest first.** The availability engine and the no-double-booking guarantee come before any UI.
+- **The database enforces the invariants.** No double booking (ADR 0001) and Restaurant isolation (ADR 0005) live in PostgreSQL and are tested against a real database from the first table.
+- **Deploy early.** A walking skeleton runs on the production server in Milestone 0, so infrastructure problems surface while they're cheap.
+- **Vertical slices.** Each milestone ends with something that works end to end and can be demonstrated.
+
+## Milestones
+
+```mermaid
+flowchart LR
+    M0[M0 Foundations] --> M1[M1 Restaurant setup] --> M2[M2 Booking engine]
+    M0 --> M3[M3 Identity and access]
+    M2 --> M4[M4 Guest booking] --> M5[M5 Notifications]
+    M2 --> M6[M6 Staff app]
+    M3 --> M6
+    M2 --> M7[M7 AI Assistants and Directory]
+    M5 --> M7
+    M5 --> M8[M8 Privacy, operations and pilot]
+    M6 --> M8
+    M7 --> M8
+```
+
+M3 can run alongside M1 and M2 (the engine is tested with test Actors). M4, M6 and M7 can overlap once M2 and M3 are done.
+
+### M0: Foundations and spikes
+
+Close the open questions and lay the groundwork everything else relies on.
+
+- **Decisions:** the market and first languages (drives time zones, date formats, translations, the Rauthy check) and the hosted secret manager.
+- **Rauthy spike** (half a day, go/no-go for ADR 0006): passkey-only login against a test client; login page branding and translation in our staff languages; forcing passkey-only for every account; the reset-email flow; recovery options for the Agency account; Rauthy on our Postgres behind the Tunnel.
+- **Server skeleton:** axum app, configuration from environment variables only, health endpoint, structured logs that never contain Guest data, OpenAPI generated from the code.
+- **Database foundation:** SQLx with migrations; a test harness giving each test its own database; the `btree_gist` extension.
+- **Isolation foundation (ADR 0005):** the Actor type, setting the current Restaurant at the start of each transaction, the privileged path for the Agency and background jobs, and a cross-Restaurant test harness that later milestones extend with every endpoint.
+- **Crate layout (ADR 0004):**
+
+  ```text
+  crates/
+  ├── server/         # binary: wiring, HTTP, config
+  ├── platform/       # Actor, database access, isolation, outbox, errors
+  ├── restaurants/    # setup: Areas, Tables, Combinations, Seatings, rules, Profile
+  ├── availability/   # pure engine: no I/O
+  ├── bookings/       # Booking lifecycle and holds
+  ├── guests/         # Guest records, retention
+  ├── identity/       # sessions, Memberships, Paired Devices, Audit Log
+  ├── notifications/  # emails via Brevo
+  └── directory/      # public API and Directory
+  ```
+
+- **Production skeleton:** OVH VPS with the OVH firewall closed, Cloudflare Tunnel for HTTP and SSH (behind Cloudflare Access), PostgreSQL, secrets injected from the secret manager, and a deploy that ships the health endpoint.
+
+**Demo:** `https://api.<domain>/health` answers through the Tunnel; CI is green; the spike verdict is written into ADR 0006.
+
+### M1: Restaurant setup
+
+Everything a Restaurant needs to be bookable, managed through the API (the staff app UI comes in M6).
+
+- Restaurants with time zone and languages; Areas; Tables with minimum and maximum Party Size; Table Combinations.
+- The Weekly Schedule of Seatings and Schedule Exceptions (closed, or different Seatings for a date or date range).
+- Booking rules: Booking Window, Minimum Notice, Approval Threshold, Change Cutoff.
+- The Restaurant Profile (cuisine, price range, features, description per language) and Directory opt-out.
+- Guest-facing texts translatable per language.
+
+**Demo:** a seeded pilot-like Restaurant whose Seatings for any date (Weekly Schedule plus Exceptions) are returned correctly, including across a daylight-saving change.
+
+### M2: Booking engine
+
+The heart of Tablr. Built and tested without any UI.
+
+- **Availability (pure function):** for a date, Party Size and optional Requested Area, return the Seatings and arrival times with a fitting Table or Combination. Respects Booking Window and Minimum Notice for Guests, not for Staff.
+- **Assignment:** smallest fitting Table or Combination within its minimum and maximum Party Size, in the Requested Area if any.
+- **Holds (ADR 0001):** a Booking holds each of its Tables for its Hold Period (today the whole Seating), one row per Table with a time range. An exclusion constraint on (Table, overlapping Hold Period), limited to active holds, makes double booking impossible, including two Combinations sharing a Table.
+- **Lifecycle:** Unverified (expires after 15 minutes) → Pending (declined automatically after 24 hours or 2 hours before the Seating) or Confirmed → Cancelled or Declined; outcomes Arrived and No-show. Holds are released when a Booking leaves the active states.
+- **Changes:** Party Size, date and Seating changes are re-checked like new Bookings and may become Pending; the Change Cutoff applies to Guests.
+- **Setup changes:** changes that would affect existing Bookings are refused with the list of affected Bookings; bulk cancel of one Seating with a single message.
+- **Tests:** property tests of the engine; a concurrency test firing many simultaneous Bookings at the last Table that must produce exactly one success.
+
+**Demo:** a script books, changes and cancels against the seeded Restaurant; the concurrency test passes in CI.
+
+### M3: Identity and access
+
+- Rauthy deployed with passkey-only accounts; Tablr as OIDC client; Tablr's own server-side sessions (30-day sliding for Managers and Staff, 12 hours for the Agency).
+- Memberships (Manager or Staff per Restaurant), invitations, the Agency role; Agency admin pages behind Cloudflare Access.
+- Re-confirmation for Sensitive Actions.
+- Paired Devices: pairing by a Manager, long-lived Staff sessions, revocation, last-seen.
+- Audit Log for Sensitive Actions, logins and everything the Agency does in a Restaurant; readable by Managers.
+
+**Demo:** a Manager is invited, registers a passkey, pairs a tablet, and revokes it; the Audit Log shows each step; the cross-Restaurant test suite passes.
+
+### M4: Guest booking (widget and Booking Link)
+
+- Public booking API: availability, create, and a "manage my booking" token for change and cancel.
+- Booking Widget: React, shipped as a web component in a Shadow DOM, themed with CSS variables per Restaurant, translated, protected by Turnstile; also served as the hosted page behind the Booking Link (date, Party Size, Area and language pre-filled).
+- `<TablrBooking>` Astro component: widget tag plus schema.org data built from the Restaurant Profile and Weekly Schedule; rebuild webhook (Cloudflare Pages deploy hook) when they change.
+- Rate limiting at the Cloudflare edge.
+
+**Demo:** a Guest books from a test Astro site and from a Booking Link, then changes and cancels from the manage link.
+
+### M5: Notifications
+
+- Transactional outbox: emails are queued in the Booking's transaction and sent after commit.
+- Brevo integration; each Restaurant's domain verified once, its DNS records added through the Cloudflare API; replies go to the Restaurant's own inbox.
+- Guest emails, branded and translated: confirmation, "please confirm" (AI Assistant Bookings), request received, declined, changed or cancelled by the Restaurant, 24-hour reminder with the manage link.
+- Restaurant emails: new, changed and cancelled Bookings (as each Restaurant chooses), every Pending Booking with a reminder before it is declined automatically, and the morning summary.
+
+**Demo:** every email of a Booking's life arrives from the pilot domain, in two languages.
+
+### M6: Staff app
+
+React app for Managers, Staff and Paired Devices, in the staff languages.
+
+- Restaurant switcher; day view per Seating with Bookings, Tables and notes.
+- Create a Booking (phone or walk-in), move it to other Tables, confirm or decline Pending Bookings, mark Arrived or No-show, cancel a whole Seating.
+- Guest records with visit history and No-shows.
+- Settings for Managers (everything from M1), Memberships, Paired Devices, Audit Log.
+
+**Demo:** a full evening of service simulated on a tablet.
+
+### M7: AI Assistants and Directory
+
+- Directory search in the public API: by name, city, cuisine, price range and features, over Restaurants that haven't opted out.
+- Bookings from the public API are Unverified until the Guest confirms by email.
+- Published API documentation written for AI Assistants and developers, linked from every Restaurant's website.
+
+**Demo:** an AI Assistant finds the pilot Restaurant by name and city and books it; the Guest confirms by email.
+
+### M8: Privacy, operations and pilot
+
+- **Privacy:** Guests anonymised after 24 months without a Booking (configurable), Booking notes erased 30 days after the visit, "delete this Guest", Audit Log kept 12 months; a data processing agreement for the hosting contract.
+- **Operations:** continuous encrypted backups to another EU provider with object lock, weekly automatic restore test, uptime checks and alerts (errors, failed logins, rate-limit spikes, restore failures, new Agency devices), unattended security updates, Renovate installed, and the one-page breach procedure.
+- **Pilot:** onboard one Restaurant, run a week of real service, fix what it finds.
+
+**Done:** the definition at the top of this plan.
+
+## Data model sketch
+
+```text
+restaurants ─┬─ areas ── tables ── table_combination_members ── table_combinations
+             ├─ weekly_seatings            (day of week, start, end, name per language)
+             ├─ schedule_exceptions ── exception_seatings
+             ├─ restaurant_profiles
+             ├─ guests ── bookings ── booking_holds   (table, hold_period tstzrange, active;
+             │                                         EXCLUDE (table WITH =, hold_period WITH &&) WHERE active)
+             ├─ memberships ── people              (people are identified by Rauthy)
+             ├─ paired_devices
+             └─ audit_log
+sessions, outbox                                    (platform tables)
+```
+
+Every table holding Restaurant data carries `restaurant_id` and a Row-Level Security policy.
+
+## Not in phase 1
+
+Menu (phase 2); payments, card guarantees and deposits; waitlist; SMS, WhatsApp and push notifications; Restaurant groups and shared Guests; outside Channels (Reserve with Google, TheFork); an MCP server; staff PINs; live service tracking (Seated, Left); variable Hold Periods; voice agents.
+
+## Open decisions
+
+| Decision                                       | Needed by                    |
+| ---------------------------------------------- | ---------------------------- |
+| Market and first languages                     | M0                           |
+| Hosted secret manager                          | M0                           |
+| Rauthy go/no-go (spike)                        | M0                           |
+| Licence for the code                           | Before anything is published |
+| Domain names for the API, staff app and widget | M0 (production skeleton)     |
+| Pilot Restaurant                               | M8, ideally chosen during M1 |
