@@ -10,7 +10,7 @@ You need [Nix](https://nixos.org/download) (with flakes) and, ideally, [direnv](
 direnv allow    # or: nix develop
 just db         # start a local PostgreSQL (socket only, data in .data/)
 just run        # start the API server on http://127.0.0.1:8000
-just check      # run everything CI runs
+just check      # run everything CI runs (tests need `just db`)
 ```
 
 `just` lists every recipe.
@@ -19,6 +19,7 @@ just check      # run everything CI runs
 
 ```text
 crates/     Rust workspace, one crate per module
+migrations/ Database migrations (SQLx), applied by the server at startup
 apps/       React apps (staff app, booking widget)
 packages/   Shared JS packages (UI components, Astro integration)
 docs/adr/   Architecture decision records
