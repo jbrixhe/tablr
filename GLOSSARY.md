@@ -1,0 +1,147 @@
+# Tablr
+
+A table booking service run for client restaurants and included in their website hosting package. Guests only ever see the restaurant's brand.
+
+## People and organisations
+
+**Restaurant**:
+A client business whose tables can be booked through Tablr.
+_Avoid_: Tenant, venue, client, account
+
+**Guest**:
+A person who books at a Restaurant. Each Restaurant has its own Guests, with their visit history and notes; nothing about a Guest is shared between Restaurants.
+_Avoid_: Customer, user, diner
+
+**Agency**:
+The business that runs Tablr and sets up Restaurants as part of their website hosting package.
+_Avoid_: Platform owner, operator, super-admin
+
+**Staff**:
+People working for a Restaurant who manage its Bookings and Schedule Exceptions.
+_Avoid_: Admin, employee, host
+
+**Membership**:
+A person's role (Manager or Staff) at one Restaurant. One person can have Memberships at several Restaurants.
+_Avoid_: Employment, access, seat
+
+**Paired Device**:
+A shared device, such as the front-desk tablet, that a Manager has linked to a Restaurant and that acts with Staff rights without a personal login.
+_Avoid_: Kiosk, terminal, shared account
+
+**Manager**:
+A member of Staff who may also change the Restaurant's Tables, Table Combinations, Areas, Weekly Schedule and booking rules.
+_Avoid_: Owner, admin
+
+**AI Assistant**:
+A Guest's own general-purpose AI (such as ChatGPT or Claude) that searches the Directory or books on the Guest's behalf without going through the Booking Widget.
+_Avoid_: Bot, agent, voice agent
+
+**Audit Log**:
+The record of sensitive actions taken in a Restaurant, by whom and when, including everything the Agency does there. A Restaurant's Managers can read it.
+_Avoid_: History, activity feed, event log
+
+**Sensitive Action**:
+An action that requires a person to confirm their identity again if they haven't recently, such as changing Tables or booking rules, managing Memberships, or exporting or deleting Guests.
+_Avoid_: Admin action, protected action
+
+## Bookings
+
+**Booking**:
+A Guest's claim to be seated at a Restaurant at a given time for a given Party Size.
+_Avoid_: Reservation, appointment
+
+**Unverified Booking**:
+A Booking made through an AI Assistant that holds its Tables only briefly, until the Guest confirms it by email.
+_Avoid_: Draft booking, hold
+
+**Pending Booking**:
+A Booking that holds its Tables but is waiting for Staff to confirm or decline it. It is declined automatically if Staff don't respond in time.
+_Avoid_: Request, enquiry, tentative booking
+
+**Confirmed Booking**:
+A Booking the Restaurant has committed to honour, either instantly or after Staff approval.
+_Avoid_: Accepted booking, approved booking
+
+**Approval Threshold**:
+The Party Size from which a Restaurant requires Staff approval, so that a new Booking starts as a Pending Booking.
+_Avoid_: Large group limit, manual approval size
+
+**Booking Window**:
+How far ahead a Guest may book online. Staff are not limited by it.
+_Avoid_: Booking horizon, advance limit
+
+**Minimum Notice**:
+How long before arrival a Guest must book online at the latest. Staff are not limited by it.
+_Avoid_: Lead time, cutoff
+
+**Change Cutoff**:
+The optional time before a Seating after which a Guest can no longer change or cancel their Booking themselves and must contact the Restaurant.
+_Avoid_: Cancellation deadline, lock time
+
+**Arrived**:
+The outcome of a Booking whose Guest turned up, recorded by Staff.
+_Avoid_: Seated, honoured, completed
+
+**No-show**:
+The outcome of a Booking whose Guest did not turn up and did not cancel, recorded by Staff.
+_Avoid_: Missed booking, absent
+
+**Party Size**:
+The number of people a Booking is for.
+_Avoid_: Covers, pax, guest count
+
+**Channel**:
+The way a Booking was made: Booking Widget, Staff, or AI Assistant.
+_Avoid_: Source, origin
+
+**Booking Widget**:
+The booking form, branded as the Restaurant, embedded in the Restaurant's website.
+_Avoid_: Plugin, booking page
+
+**Booking Link**:
+A shareable address that opens a Restaurant's Booking Widget already filled in with a date, Party Size, Area and language.
+_Avoid_: Deep link, prefill URL
+
+## Restaurant information
+
+**Restaurant Profile**:
+The single description of a Restaurant (cuisine, price range, features, description in each language) that feeds both the Directory and the Restaurant's website.
+_Avoid_: Listing, restaurant page, metadata
+
+**Directory**:
+The searchable list of Restaurants whose Profiles AI Assistants can search. Restaurants are listed unless they opt out.
+_Avoid_: Marketplace, catalogue, search index
+
+## Tables and Seatings
+
+**Seating**:
+A meal period set by a Restaurant, such as lunch or dinner, during which each Table can be booked at most once. The Guest may arrive at any time within it.
+_Avoid_: Sitting, shift, service, slot
+
+**Weekly Schedule**:
+The Seatings a Restaurant offers on each day of a normal week.
+_Avoid_: Opening hours, timetable
+
+**Schedule Exception**:
+A dated override of the Weekly Schedule: either closed, or a different set of Seatings for that date or date range.
+_Avoid_: Holiday, closure, special day
+
+**Hold Period**:
+The time during which a Booking holds its Tables. For now it always covers the whole Seating, whatever the Guest's arrival time.
+_Avoid_: Duration, turn time, booking length
+
+**Table**:
+A physical place to seat a party, owned by a Restaurant, with a minimum and maximum Party Size. Guests never choose a Table.
+_Avoid_: Seat, spot
+
+**Table Combination**:
+A set of Tables that a Restaurant has declared can be pushed together to seat a larger party, and that is assigned as a unit.
+_Avoid_: Merged table, joined table, table group
+
+**Area**:
+A named part of a Restaurant, such as the terrace or the bar, that contains Tables.
+_Avoid_: Zone, section, room
+
+**Requested Area**:
+The Area a Guest has chosen when booking, if any. The Booking can only be given Tables in that Area.
+_Avoid_: Area preference, seating request, table request
