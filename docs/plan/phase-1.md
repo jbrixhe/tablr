@@ -49,7 +49,7 @@ Until the settings screens exist, the Agency sets the pilot Restaurant up (Table
 
 Close the open questions and lay the groundwork everything else relies on.
 
-- **Rauthy spike** (half a day, go/no-go for ADR 0006): passkey-only login against a test client; login page branding, and the login pages and emails in French and English; forcing passkey-only for every account; the reset-email flow; recovery options for the Agency account; Rauthy on our Postgres behind the Tunnel.
+- **Rauthy spike** ✅ go (ADR 0006): Rauthy 0.38.0 in Docker on Postgres; password and passkey logins against a test client; French and English login pages and emails; Agency passkey check in Tablr; self-service password reset; Agency recovery; per-client branding. Findings recorded in ADR 0006.
 - **Server skeleton:** axum app, configuration from environment variables only, health endpoint, structured logs that never contain Guest data, OpenAPI generated from the code.
 - **Database foundation:** SQLx with migrations; a test harness giving each test its own database; the `btree_gist` extension.
 - **Isolation foundation (ADR 0005):** the Actor type, setting the current Restaurant at the start of each transaction, the privileged path for the Agency and background jobs, and a cross-Restaurant test harness that later milestones extend with every endpoint.
@@ -101,13 +101,13 @@ The heart of Tablr. Built and tested without any UI.
 
 ### M3: Identity and access
 
-- Rauthy deployed with passkey-only accounts; Tablr as OIDC client; Tablr's own server-side sessions (30-day sliding for Managers and Staff, 12 hours for the Agency).
+- Rauthy deployed (Docker image, our Postgres, behind the Tunnel); Tablr as OIDC client, rejecting Agency logins without a passkey; Tablr's own server-side sessions (30-day sliding for Managers and Staff, 12 hours for the Agency).
 - Memberships (Manager or Staff per Restaurant), invitations, the Agency role; Agency admin pages behind Cloudflare Access.
 - Re-confirmation for Sensitive Actions.
 - Paired Devices: pairing by a Manager, long-lived Staff sessions, revocation, last-seen.
 - Audit Log for Sensitive Actions, logins and everything the Agency does in a Restaurant; readable by Managers.
 
-**Demo:** a Manager is invited, registers a passkey, pairs a tablet, and revokes it; the Audit Log shows each step; the cross-Restaurant test suite passes.
+**Demo:** a Manager is invited, sets a password and adds a passkey, pairs a tablet, and revokes it; the Audit Log shows each step; the cross-Restaurant test suite passes.
 
 ### M4: Guest booking (widget and Booking Link)
 
@@ -197,12 +197,12 @@ Settled for phase 1:
 | First languages | French and English, for Guests and Staff; Dutch is the likely next one                                                                                                    |
 | Secrets         | SOPS with age keys, encrypted in the repository; no secret manager service                                                                                                |
 | Domain          | A dedicated product domain on Cloudflare, separate from the agency's, with `api.`, `app.`, `auth.`, `admin.` and `cdn.`; `auth.` never changes (passkeys are bound to it) |
+| Logins          | Rauthy (Docker, Postgres); passkey required for the Agency, password or passkey for Managers and Staff (ADR 0006)                                                         |
 
 Still open:
 
-| Decision                | Needed by                           |
-| ----------------------- | ----------------------------------- |
-| The domain name itself  | M0 (production skeleton)            |
-| Rauthy go/no-go (spike) | M0                                  |
-| Licence for the code    | Before anything is published        |
-| Pilot Restaurant        | Pilot cut, ideally chosen during M1 |
+| Decision               | Needed by                           |
+| ---------------------- | ----------------------------------- |
+| The domain name itself | M0 (production skeleton)            |
+| Licence for the code   | Before anything is published        |
+| Pilot Restaurant       | Pilot cut, ideally chosen during M1 |
