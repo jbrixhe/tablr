@@ -7,5 +7,6 @@ Tablr talks to Rauthy only through standard OIDC and keeps its own server-side s
 ## Consequences
 
 - Paired Devices are not Rauthy users: Tablr issues their long-lived sessions itself after a Manager pairs the device.
+- Passkeys are bound to the domain Rauthy is served from (`auth.` on our product domain), so that domain must never change: moving it means every person registers new passkeys.
 - The Agency keeps a second passkey on a hardware key stored offline, with direct admin access to Rauthy on the server as the last resort.
 - Before building, a short spike must confirm: passkey-only login against Tablr, branding and translation of the login page in our staff languages, forcing passkey-only for every account, the reset flow, and Rauthy on our Postgres behind the Cloudflare Tunnel.

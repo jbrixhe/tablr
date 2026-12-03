@@ -59,6 +59,8 @@
               pkgs.pnpm
               pkgs.postgresql_18
               pkgs.just
+              pkgs.sops
+              pkgs.rage
               (treefmtFor pkgs).config.build.wrapper
             ];
 
