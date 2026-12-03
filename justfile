@@ -21,6 +21,10 @@ db:
 db-stop:
     pg_ctl stop
 
+# Run the API server (http://127.0.0.1:8000/health)
+run:
+    cargo run -p tablr-server
+
 # Format every file (Rust, Nix, TOML, JS/TS, Markdown, YAML)
 fmt:
     treefmt
