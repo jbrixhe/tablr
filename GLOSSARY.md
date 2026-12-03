@@ -36,6 +36,14 @@ _Avoid_: Owner, admin
 A Guest's own general-purpose AI (such as ChatGPT or Claude) that searches the Directory or books on the Guest's behalf without going through the Booking Widget.
 _Avoid_: Bot, agent, voice agent
 
+**Audit Log**:
+The record of sensitive actions taken in a Restaurant, by whom and when, including everything the Agency does there. A Restaurant's Managers can read it.
+_Avoid_: History, activity feed, event log
+
+**Sensitive Action**:
+An action that requires a person to confirm their identity again if they haven't recently, such as changing Tables or booking rules, managing Memberships, or exporting or deleting Guests.
+_Avoid_: Admin action, protected action
+
 ## Bookings
 
 **Booking**:
