@@ -115,8 +115,12 @@ _Avoid_: Marketplace, catalogue, search index
 ## Tables and Seatings
 
 **Seating**:
-A meal period set by a Restaurant, such as lunch or dinner, during which each Table can be booked at most once. The Guest may arrive at any time within it.
+A meal period set by a Restaurant, such as lunch or dinner, during which each Table can be booked at most once. The Guest may arrive at any time from its start until its Last Arrival.
 _Avoid_: Sitting, shift, service, slot
+
+**Last Arrival**:
+The latest time a Guest may arrive in a Seating, set per Seating. Guests choose an arrival time up to it; the Table is still held until the Seating ends.
+_Avoid_: Last seating, kitchen close, cutoff
 
 **Weekly Schedule**:
 The Seatings a Restaurant offers on each day of a normal week.
