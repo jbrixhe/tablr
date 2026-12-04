@@ -9,7 +9,7 @@ A client business whose tables can be booked through Tablr.
 _Avoid_: Tenant, venue, client, account
 
 **Guest**:
-A person who books at a Restaurant. Each Restaurant has its own Guests, with their visit history and notes; nothing about a Guest is shared between Restaurants.
+A person who books at a Restaurant. Each Restaurant has its own Guests, with their visit history and notes; nothing about a Guest is shared between Restaurants. Within a Restaurant, Bookings with the same email address or phone number belong to the same Guest; a walk-in who gives no details has no Guest.
 _Avoid_: Customer, user, diner
 
 **Agency**:
@@ -65,6 +65,10 @@ _Avoid_: Accepted booking, approved booking
 **Approval Threshold**:
 The Party Size from which a Restaurant requires Staff approval, so that a new Booking starts as a Pending Booking. A party too large for any Table or Table Combination always starts as a Pending Booking.
 _Avoid_: Large group limit, manual approval size
+
+**Largest Online Party**:
+The largest Party Size a Guest may book online; larger groups are asked to call the Restaurant. Staff are not limited by it.
+_Avoid_: Max group size, party limit
 
 **Booking Window**:
 How far ahead a Guest may book online. Staff are not limited by it.
