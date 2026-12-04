@@ -1525,6 +1525,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "tablr-availability"
+version = "0.1.0"
+
+[[package]]
+name = "tablr-bookings"
+version = "0.1.0"
+
+[[package]]
+name = "tablr-directory"
+version = "0.1.0"
+
+[[package]]
+name = "tablr-guests"
+version = "0.1.0"
+
+[[package]]
+name = "tablr-identity"
+version = "0.1.0"
+
+[[package]]
+name = "tablr-notifications"
+version = "0.1.0"
+
+[[package]]
 name = "tablr-platform"
 version = "0.1.0"
 dependencies = [
@@ -1534,6 +1558,10 @@ dependencies = [
  "tracing",
  "uuid",
 ]
+
+[[package]]
+name = "tablr-restaurants"
+version = "0.1.0"
 
 [[package]]
 name = "tablr-server"
