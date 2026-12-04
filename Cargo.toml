@@ -25,6 +25,7 @@ sqlx = { version = "0.8", default-features = false, features = [
   "uuid",
 ] }
 tablr-platform = { path = "crates/platform" }
+jiff = { version = "1", features = ["serde", "tzdb-bundle-always"] }
 thiserror = "2"
 tokio = { version = "1", features = [
   "macros",
