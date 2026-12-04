@@ -5,6 +5,7 @@
 //! HTTP endpoints arrive in M3.
 
 pub mod layout;
+pub mod profile;
 pub mod rules;
 pub mod schedule;
 pub mod text;

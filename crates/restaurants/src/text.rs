@@ -46,6 +46,29 @@ impl Translated {
         }
         Ok(())
     }
+
+    /// Like [`validate`](Self::validate) for a text the Restaurant may leave
+    /// out: empty is fine; otherwise the same rules, no blank versions, and at
+    /// most `max_chars` characters in each language.
+    pub(crate) fn validate_optional(
+        &self,
+        what: &str,
+        languages: &[String],
+        max_chars: usize,
+    ) -> Result<(), SetupError> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        if let Some((lang, _)) = self.0.iter().find(|(_, t)| t.trim().is_empty()) {
+            return Err(SetupError::Invalid(format!("{what} is blank in {lang}")));
+        }
+        if let Some((lang, _)) = self.0.iter().find(|(_, t)| t.chars().count() > max_chars) {
+            return Err(SetupError::Invalid(format!(
+                "{what} is longer than {max_chars} characters in {lang}"
+            )));
+        }
+        self.validate(what, languages)
+    }
 }
 
 #[cfg(test)]
@@ -69,6 +92,25 @@ mod tests {
             t.validate("Area name", &langs()),
             Err(SetupError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn an_optional_text_may_be_empty_but_not_blank_or_too_long() {
+        assert!(
+            Translated::default()
+                .validate_optional("Note", &langs(), 10)
+                .is_ok()
+        );
+        let blank = Translated::of([("fr", "Note"), ("en", " ")]);
+        assert!(blank.validate_optional("Note", &langs(), 10).is_err());
+        let long = Translated::of([("fr", "Une note bien trop longue")]);
+        assert!(long.validate_optional("Note", &langs(), 10).is_err());
+        let english_only = Translated::of([("en", "Note")]);
+        assert!(
+            english_only
+                .validate_optional("Note", &langs(), 10)
+                .is_err()
+        );
     }
 
     #[test]

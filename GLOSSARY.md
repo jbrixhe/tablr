@@ -105,8 +105,20 @@ _Avoid_: Deep link, prefill URL
 ## Restaurant information
 
 **Restaurant Profile**:
-The single description of a Restaurant (cuisine, price range, features, description in each language) that feeds both the Directory and the Restaurant's website.
+The single description of a Restaurant (cuisines and features from Tablr's lists, price range, speciality, description in each language, address, map location and contact details) that feeds both the Directory and the Restaurant's website.
 _Avoid_: Listing, restaurant page, metadata
+
+**Booking Note**:
+The Restaurant's own words shown to a Guest in the Booking Widget before they confirm a Booking.
+_Avoid_: Widget message, disclaimer
+
+**Confirmation Note**:
+The Restaurant's own words added to the email confirming a Booking.
+_Avoid_: Email footer, custom message
+
+**Cancellation Policy**:
+The Restaurant's own words telling Guests what it expects when they cancel, shown with the Booking and in emails.
+_Avoid_: Terms, no-show policy
 
 **Directory**:
 The searchable list of Restaurants whose Profiles AI Assistants can search. Restaurants are listed unless they opt out.

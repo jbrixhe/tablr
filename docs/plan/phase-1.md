@@ -80,8 +80,8 @@ Everything a Restaurant needs to be bookable, as module code that takes an Actor
 - Restaurants with time zone (default `Europe/Brussels`) and languages (French and English to start); Areas; Tables with minimum and maximum Party Size; Table Combinations.
 - The Weekly Schedule of Seatings and Schedule Exceptions (closed, or different Seatings for a date or date range).
 - Booking rules: Booking Window, Minimum Notice, Approval Threshold, Change Cutoff.
-- The Restaurant Profile (cuisine, price range, features, description per language) and Directory opt-out.
-- Guest-facing texts translatable per language.
+- The Restaurant Profile and Directory opt-out: cuisines (up to 3) and features from Tablr's fixed lists, translated by Tablr (Q72); price range € to €€€€; a speciality line and description per language; address with map coordinates entered at setup, for distance search (Q73); phone, email, website.
+- Guest-facing texts per language: Booking Note, Confirmation Note, Cancellation Policy (Q74).
 
 **Demo:** a seeded pilot-like Restaurant whose Seatings for any date (Weekly Schedule plus Exceptions) are returned correctly, including across a daylight-saving change.
 
