@@ -3,4 +3,5 @@
 
 pub mod config;
 pub mod http;
+pub mod seed;
 pub mod telemetry;

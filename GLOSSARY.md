@@ -55,7 +55,7 @@ A Booking made through an AI Assistant that holds its Tables only briefly, until
 _Avoid_: Draft booking, hold
 
 **Pending Booking**:
-A Booking that holds its Tables but is waiting for Staff to confirm or decline it. It is declined automatically if Staff don't respond in time.
+A Booking waiting for Staff to confirm or decline it. It holds its Tables, except for a party too large for any Table or Table Combination, which waits without Tables and is given them by Staff when they confirm it. It is declined automatically if Staff don't respond in time.
 _Avoid_: Request, enquiry, tentative booking
 
 **Confirmed Booking**:
@@ -63,7 +63,7 @@ A Booking the Restaurant has committed to honour, either instantly or after Staf
 _Avoid_: Accepted booking, approved booking
 
 **Approval Threshold**:
-The Party Size from which a Restaurant requires Staff approval, so that a new Booking starts as a Pending Booking.
+The Party Size from which a Restaurant requires Staff approval, so that a new Booking starts as a Pending Booking. A party too large for any Table or Table Combination always starts as a Pending Booking.
 _Avoid_: Large group limit, manual approval size
 
 **Booking Window**:
