@@ -1,5 +1,5 @@
 //! Booking rules: Booking Window, Minimum Notice, Approval Threshold, Change
-//! Cutoff and the step between arrival times. The booking engine (M2) applies
+//! Cutoff, the step between arrival times and the largest online party. The booking engine (M2) applies
 //! them; Staff are not limited by the Booking Window or Minimum Notice.
 
 use jiff::SignedDuration;
@@ -11,7 +11,7 @@ use crate::SetupError;
 /// Arrival times are offered every this many minutes; each divides an hour.
 pub const ARRIVAL_INTERVALS: [i32; 6] = [5, 10, 15, 20, 30, 60];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct BookingRules {
     /// How many days ahead Guests may book online.
     pub booking_window_days: i32,
@@ -25,6 +25,9 @@ pub struct BookingRules {
     pub change_cutoff_minutes: Option<i32>,
     /// Step between the arrival times offered, in minutes.
     pub arrival_interval_minutes: i32,
+    /// The largest Party Size Guests may request online; larger groups are
+    /// asked to call. Staff are not limited by it.
+    pub largest_online_party: i32,
 }
 
 impl Default for BookingRules {
@@ -35,6 +38,7 @@ impl Default for BookingRules {
             approval_threshold: Some(8),
             change_cutoff_minutes: None,
             arrival_interval_minutes: 15,
+            largest_online_party: 20,
         }
     }
 }
@@ -60,6 +64,9 @@ impl BookingRules {
         if !ARRIVAL_INTERVALS.contains(&self.arrival_interval_minutes) {
             return invalid("arrival times are offered every 5, 10, 15, 20, 30 or 60 minutes");
         }
+        if !(1..=500).contains(&self.largest_online_party) {
+            return invalid("the largest online party is 1 to 500 people");
+        }
         Ok(())
     }
 
@@ -82,25 +89,21 @@ impl BookingRules {
 /// The Restaurant's booking rules.
 pub async fn booking_rules(db: &Db, actor: &Actor) -> Result<BookingRules, SetupError> {
     let mut tx = db.begin(actor).await?;
-    let rules = sqlx::query_as::<_, (i32, i32, Option<i32>, Option<i32>, i32)>(
-        "SELECT booking_window_days, minimum_notice_minutes, approval_threshold,
-                change_cutoff_minutes, arrival_interval_minutes
-         FROM restaurants",
-    )
-    .fetch_optional(&mut *tx)
-    .await?
-    .map(
-        |(window, notice, threshold, cutoff, interval)| BookingRules {
-            booking_window_days: window,
-            minimum_notice_minutes: notice,
-            approval_threshold: threshold,
-            change_cutoff_minutes: cutoff,
-            arrival_interval_minutes: interval,
-        },
-    )
-    .ok_or(SetupError::NotFound("Restaurant"))?;
+    let rules = load(&mut tx).await?;
     tx.commit().await?;
     Ok(rules)
+}
+
+/// The booking rules, within a transaction already isolated to the Restaurant.
+pub async fn load(tx: &mut tablr_platform::db::Tx) -> Result<BookingRules, SetupError> {
+    sqlx::query_as(
+        "SELECT booking_window_days, minimum_notice_minutes, approval_threshold,
+                change_cutoff_minutes, arrival_interval_minutes, largest_online_party
+         FROM restaurants",
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(SetupError::NotFound("Restaurant"))
 }
 
 /// Replaces the Restaurant's booking rules. Managers only.
@@ -116,13 +119,15 @@ pub async fn set_booking_rules(
     let mut tx = db.begin(actor).await?;
     sqlx::query(
         "UPDATE restaurants SET booking_window_days = $1, minimum_notice_minutes = $2,
-            approval_threshold = $3, change_cutoff_minutes = $4, arrival_interval_minutes = $5",
+            approval_threshold = $3, change_cutoff_minutes = $4, arrival_interval_minutes = $5,
+            largest_online_party = $6",
     )
     .bind(rules.booking_window_days)
     .bind(rules.minimum_notice_minutes)
     .bind(rules.approval_threshold)
     .bind(rules.change_cutoff_minutes)
     .bind(rules.arrival_interval_minutes)
+    .bind(rules.largest_online_party)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -141,6 +146,7 @@ mod tests {
         assert_eq!(d.approval_threshold, Some(8));
         assert_eq!(d.change_cutoff(), None);
         assert_eq!(d.arrival_interval_minutes, 15);
+        assert_eq!(d.largest_online_party, 20);
         assert!(d.validate().is_ok());
     }
 
@@ -178,6 +184,10 @@ mod tests {
             },
             BookingRules {
                 arrival_interval_minutes: 25,
+                ..d
+            },
+            BookingRules {
+                largest_online_party: 0,
                 ..d
             },
         ] {

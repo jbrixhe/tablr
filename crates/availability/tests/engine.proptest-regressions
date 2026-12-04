@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e7c26a8add35bfe0f93cc6a48948f8c0741814a3de688d4464ccbf34bf564cc7 # shrinks to layout = Layout { areas: [Area { id: AreaId(01a242e3-3a83-74da-a349-c6d5a0bb5125), name: Translated({"fr": "A"}) }, Area { id: AreaId(01a242e3-3a83-74da-a349-c6d64150d6a1), name: Translated({"fr": "B"}) }], tables: [Table { id: TableId(01a242e3-3a83-74da-a349-c6d779089565), area: AreaId(01a242e3-3a83-74da-a349-c6d5a0bb5125), name: "T0", party_sizes: PartySizes { min: 1, max: 1 } }, Table { id: TableId(01a242e3-3a83-74da-a349-c6d8fda94bb8), area: AreaId(01a242e3-3a83-74da-a349-c6d5a0bb5125), name: "T1", party_sizes: PartySizes { min: 1, max: 4 } }, Table { id: TableId(01a242e3-3a83-74da-a349-c6d96a1ff3c0), area: AreaId(01a242e3-3a83-74da-a349-c6d5a0bb5125), name: "T2", party_sizes: PartySizes { min: 1, max: 1 } }], combinations: [TableCombination { id: CombinationId(01a242e3-3a83-74da-a349-c6da448b9dac), area: AreaId(01a242e3-3a83-74da-a349-c6d5a0bb5125), name: "T1+T2", party_sizes: PartySizes { min: 1, max: 5 }, tables: [TableId(01a242e3-3a83-74da-a349-c6d8fda94bb8), TableId(01a242e3-3a83-74da-a349-c6d96a1ff3c0)] }] }, held_mask = [false, false, false, false, false, false, false, false], party = 1, area_pick = None

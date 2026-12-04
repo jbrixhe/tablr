@@ -91,6 +91,9 @@ The heart of Tablr. Built and tested without any UI.
 
 - **Availability (pure function):** for a date, Party Size and optional Requested Area, return the Seatings and arrival times with a fitting Table or Combination. Respects Booking Window and Minimum Notice for Guests, not for Staff.
 - **Assignment:** smallest fitting Table or Combination within its minimum and maximum Party Size, in the Requested Area if any.
+- **Guests (Q75):** within a Restaurant, the same email or phone number (stored as +32…) means the same Guest; if they point to different Guests, the email wins; nothing is merged automatically. Walk-ins without details stay anonymous.
+- **One Booking per Seating online (Q76):** a Guest with an active Booking in a Seating is offered to change it instead; Staff may make several.
+- **Largest Online Party (Q77):** a booking rule, default 20; Guests above it are asked to call. Staff are not limited.
 - **Oversized parties (Q71):** a Party Size no Table or Combination seats becomes a Pending Booking without Tables instead of "no availability"; Staff give it Tables (or decline it) when they confirm. Below that, the Approval Threshold (default 8, can be switched off) makes fitting parties Pending with their Tables held.
 - **Holds (ADR 0001):** a Booking holds each of its Tables for its Hold Period (today the whole Seating), one row per Table with a time range. An exclusion constraint on (Table, overlapping Hold Period), limited to active holds, makes double booking impossible, including two Combinations sharing a Table.
 - **Lifecycle:** Unverified (expires after 15 minutes) → Pending (declined automatically after 24 hours or 2 hours before the Seating) or Confirmed → Cancelled or Declined; outcomes Arrived and No-show. Holds are released when a Booking leaves the active states.

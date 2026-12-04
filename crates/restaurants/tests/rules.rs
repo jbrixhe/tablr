@@ -58,6 +58,7 @@ async fn a_manager_changes_the_rules_of_their_restaurant_only(pool: PgPool) {
         approval_threshold: None,
         change_cutoff_minutes: Some(24 * 60),
         arrival_interval_minutes: 30,
+        largest_online_party: 12,
     };
     set_booking_rules(&db, &marie, rules).await.unwrap();
 
