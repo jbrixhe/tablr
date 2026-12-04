@@ -25,6 +25,10 @@ db-stop:
 run:
     cargo run -p tablr-server
 
+# Create the pilot-like demo Restaurant (idempotent)
+seed:
+    cargo run -p tablr-server -- seed
+
 # Format every file (Rust, Nix, TOML, JS/TS, Markdown, YAML)
 fmt:
     treefmt

@@ -1,9 +1,11 @@
 //! Restaurant setup: Areas, Tables, Table Combinations, Seatings, the Weekly Schedule and Schedule Exceptions, booking rules (Booking Window, Minimum Notice, Change Cutoff, Approval Threshold) and the Restaurant Profile.
 //!
 //! Every function takes the [`Actor`](tablr_platform::actor::Actor) it acts
-//! for; changes need a Manager. HTTP endpoints arrive in M3.
+//! for; most changes need a Manager (Staff may add Schedule Exceptions).
+//! HTTP endpoints arrive in M3.
 
 pub mod layout;
+pub mod rules;
 pub mod schedule;
 pub mod text;
 

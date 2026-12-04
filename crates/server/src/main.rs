@@ -2,6 +2,7 @@ use tablr_platform::db::Db;
 use tablr_server::{
     config::Config,
     http::{self, AppState},
+    seed::{self, Seeded},
     telemetry,
 };
 use tokio::net::TcpListener;
@@ -24,6 +25,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let db = Db::connect(config.database_url.expose()).await?;
     db.migrate().await?;
     tracing::info!("database ready");
+
+    match std::env::args().nth(1).as_deref() {
+        None | Some("serve") => {}
+        Some("seed") => {
+            match seed::seed(&db).await? {
+                Seeded::Created(id) => println!("created {} ({id})", seed::DEMO_NAME),
+                Seeded::AlreadyThere(id) => println!("{} already exists ({id})", seed::DEMO_NAME),
+            }
+            return Ok(());
+        }
+        Some(other) => return Err(format!("unknown command {other:?}; use serve or seed").into()),
+    }
 
     let listener = TcpListener::bind(config.listen_addr).await?;
     tracing::info!(addr = %config.listen_addr, "listening");
