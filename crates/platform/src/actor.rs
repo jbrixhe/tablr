@@ -4,36 +4,7 @@
 //! it, and [`crate::db::Db::begin`] scopes the transaction to its Restaurant.
 //! Work that must cross Restaurants goes through [`Privileged`] instead.
 
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
-
-macro_rules! id {
-    ($(#[$doc:meta])* $name:ident) => {
-        $(#[$doc])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
-        #[sqlx(transparent)]
-        pub struct $name(pub Uuid);
-
-        impl $name {
-            /// A new, time-ordered id.
-            pub fn new() -> Self {
-                Self(Uuid::now_v7())
-            }
-        }
-
-        impl Default for $name {
-            fn default() -> Self {
-                Self::new()
-            }
-        }
-
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                self.0.fmt(f)
-            }
-        }
-    };
-}
+use crate::id;
 
 id!(
     /// A Restaurant.
@@ -72,6 +43,20 @@ pub enum Who {
 pub struct Actor {
     pub restaurant: RestaurantId,
     pub who: Who,
+}
+
+impl Actor {
+    /// Whether this Actor may change the Restaurant's setup: Tables, Table
+    /// Combinations, Areas, Weekly Schedule and booking rules.
+    pub fn is_manager(&self) -> bool {
+        matches!(
+            self.who,
+            Who::Member {
+                role: Role::Manager,
+                ..
+            }
+        )
+    }
 }
 
 /// A reason to work across Restaurants, bypassing Row-Level Security. Every use

@@ -1,5 +1,6 @@
-//! Shared foundations for every module: database access now; the Actor,
-//! Restaurant isolation, the outbox and errors as they arrive (ADR 0004, 0005).
+//! Shared foundations for every module: the Actor, typed ids, and database
+//! access isolated per Restaurant (ADR 0004, 0005). The outbox arrives in M5.
 
 pub mod actor;
 pub mod db;
+pub mod ids;

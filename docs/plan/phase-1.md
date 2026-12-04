@@ -75,7 +75,7 @@ Close the open questions and lay the groundwork everything else relies on.
 
 ### M1: Restaurant setup
 
-Everything a Restaurant needs to be bookable, managed through the API (the staff app UI comes in M6).
+Everything a Restaurant needs to be bookable, as module code that takes an Actor, isolated per Restaurant and tested, plus a seed command; its HTTP endpoints arrive in M3 behind real logins, and the staff app UI in M6.
 
 - Restaurants with time zone (default `Europe/Brussels`) and languages (French and English to start); Areas; Tables with minimum and maximum Party Size; Table Combinations.
 - The Weekly Schedule of Seatings and Schedule Exceptions (closed, or different Seatings for a date or date range).
