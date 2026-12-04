@@ -1,0 +1,1 @@
+//! Restaurant setup: Areas, Tables, Table Combinations, Seatings, the Weekly Schedule and Schedule Exceptions, booking rules (Booking Window, Minimum Notice, Change Cutoff, Approval Threshold) and the Restaurant Profile.
