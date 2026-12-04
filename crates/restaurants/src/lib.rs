@@ -4,6 +4,7 @@
 //! for; changes need a Manager. HTTP endpoints arrive in M3.
 
 pub mod layout;
+pub mod schedule;
 pub mod text;
 
 /// Why a setup change was refused.
