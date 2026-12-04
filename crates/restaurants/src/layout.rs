@@ -82,6 +82,8 @@ pub struct TableCombination {
 /// Everything in a Restaurant that can be booked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Layout {
+    /// In the order the Manager set; the booking engine fills them in this
+    /// order when Tables fit equally well.
     pub areas: Vec<Area>,
     pub tables: Vec<Table>,
     pub combinations: Vec<TableCombination>,

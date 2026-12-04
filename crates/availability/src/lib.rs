@@ -8,8 +8,9 @@
 //! - A Booking holds its Tables for the whole Seating (ADR 0001), so a Table is
 //!   free for a Seating when no Hold Period overlaps it.
 //! - Assignment takes the smallest fit: the free Table or Combination, in the
-//!   Requested Area if any, whose largest Party Size is smallest; a single
-//!   Table before a Combination of the same size.
+//!   Requested Area if any, whose largest Party Size is smallest. Between equal
+//!   fits: fewer Tables first, then Areas in the order the Manager set, then
+//!   names with numbers compared as numbers (T2 before T10).
 //! - A party larger than every Table and Combination can still be requested:
 //!   it becomes a Pending Booking without Tables (Q71).
 //! - Guests are held to the Booking Window, Minimum Notice and the largest
@@ -169,16 +170,23 @@ pub fn assign(
     };
     let in_area = |a: AreaId| area.is_none_or(|wanted| wanted == a);
 
-    // (largest Party Size, number of Tables, name) orders the candidates:
-    // smallest fit first, a single Table before a Combination, then by name so
-    // the choice is the same every time.
+    // Smallest fit first; between equal fits, fewer Tables, then the Areas in
+    // their set order, then names in natural order, so the choice is the same
+    // every time and fills the first Area before the next.
+    let area_rank = |a: AreaId| {
+        layout
+            .areas
+            .iter()
+            .position(|x| x.id == a)
+            .unwrap_or(usize::MAX)
+    };
     let tables = layout
         .tables
         .iter()
         .filter(|t| in_area(t.area) && t.party_sizes.seats(party) && free(&t.id))
         .map(|t| {
             (
-                (t.party_sizes.max, 1, t.name.as_str()),
+                (t.party_sizes.max, 1, area_rank(t.area), natural(&t.name)),
                 Assignment {
                     combination: None,
                     tables: vec![t.id],
@@ -191,7 +199,12 @@ pub fn assign(
         .filter(|c| in_area(c.area) && c.party_sizes.seats(party) && c.tables.iter().all(free))
         .map(|c| {
             (
-                (c.party_sizes.max, c.tables.len(), c.name.as_str()),
+                (
+                    c.party_sizes.max,
+                    c.tables.len(),
+                    area_rank(c.area),
+                    natural(&c.name),
+                ),
                 Assignment {
                     combination: Some(c.id),
                     tables: c.tables.clone(),
@@ -202,6 +215,35 @@ pub fn assign(
         .chain(combinations)
         .min_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, assignment)| assignment)
+}
+
+/// A part of a name: a run of digits, compared as a number, or other text.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Part<'a> {
+    /// Digits without leading zeros: shorter is smaller, then digit by digit.
+    Number(usize, &'a str),
+    Text(&'a str),
+}
+
+/// A name's sort key in natural order: "T2" < "T10" < "T11+T12".
+fn natural(name: &str) -> Vec<Part<'_>> {
+    let mut parts = Vec::new();
+    let mut rest = name;
+    while let Some(first) = rest.chars().next() {
+        let digits = first.is_ascii_digit();
+        let len = rest
+            .find(|c: char| c.is_ascii_digit() != digits)
+            .unwrap_or(rest.len());
+        let (run, tail) = rest.split_at(len);
+        parts.push(if digits {
+            let n = run.trim_start_matches('0');
+            Part::Number(n.len(), n)
+        } else {
+            Part::Text(run)
+        });
+        rest = tail;
+    }
+    parts
 }
 
 /// From the start to the Last Arrival, every arrival interval; for Guests,
@@ -235,4 +277,16 @@ fn arrival_times(seating: &SeatingOn, rules: &BookingRules, request: &Request) -
         .expect("the Minimum Notice stays within jiff's range");
     times.retain(|t| *t >= earliest);
     times
+}
+
+#[cfg(test)]
+mod tests {
+    use super::natural;
+
+    #[test]
+    fn names_sort_with_numbers_as_numbers() {
+        let mut names = ["T10", "T2", "T11+T12", "T3+T4", "T1", "Bar"];
+        names.sort_by_key(|n| natural(n));
+        assert_eq!(names, ["Bar", "T1", "T2", "T3+T4", "T10", "T11+T12"]);
+    }
 }
