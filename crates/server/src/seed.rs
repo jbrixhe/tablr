@@ -12,6 +12,7 @@ use tablr_platform::{
 use tablr_restaurants::{
     SetupError,
     layout::{NewRestaurant, PartySizes, add_area, add_combination, add_table, create_restaurant},
+    profile::{Address, Location, Profile, set_profile},
     schedule::{Seating, add_exception, set_weekly_seatings},
     text::Translated,
 };
@@ -36,7 +37,8 @@ pub enum Seeded {
 /// - Wednesday to Saturday lunch, dinner until 23:00 (00:30 on Friday and
 ///   Saturday), Sunday lunch, closed Monday and Tuesday;
 /// - closed on 25 December 2026, a Réveillon Seating on 31 December 2026;
-/// - the default booking rules.
+/// - the default booking rules;
+/// - a Profile with a made-up address in Ixelles.
 pub async fn seed(db: &Db) -> Result<Seeded, SetupError> {
     let mut tx = db
         .begin_privileged(&Privileged::Job { name: "seed" })
@@ -167,6 +169,52 @@ pub async fn seed(db: &Db) -> Result<Seeded, SetupError> {
     )
     .await?;
 
+    set_profile(
+        db,
+        &m,
+        Profile {
+            cuisines: vec!["belgian".into(), "brasserie".into()],
+            features: vec![
+                "terrace".into(),
+                "kids_menu".into(),
+                "groups_welcome".into(),
+            ],
+            price_range: Some(2),
+            speciality: Translated::of([
+                ("fr", "Moules-frites toute l'année"),
+                ("en", "Mussels and fries all year round"),
+            ]),
+            description: Translated::of([
+                ("fr", "Une brasserie de démonstration pour essayer Tablr."),
+                ("en", "A demo brasserie for trying out Tablr."),
+            ]),
+            address: Some(Address {
+                street: "Rue de la Démo 1".into(),
+                postcode: "1050".into(),
+                city: "Ixelles".into(),
+                country: "BE".into(),
+            }),
+            location: Some(Location {
+                latitude: 50.8275,
+                longitude: 4.3725,
+            }),
+            phone: Some("+32 2 000 00 00".into()),
+            email: None,
+            website: Some("https://demo.example".into()),
+            listed: false,
+            booking_note: Translated::of([
+                ("fr", "Terrasse selon la météo."),
+                ("en", "Terrace depending on the weather."),
+            ]),
+            confirmation_note: Translated::default(),
+            cancellation_policy: Translated::of([
+                ("fr", "Merci de prévenir au moins 24 heures à l'avance."),
+                ("en", "Please let us know at least 24 hours ahead."),
+            ]),
+        },
+    )
+    .await?;
+
     Ok(Seeded::Created(restaurant.id))
 }
 
@@ -238,6 +286,11 @@ mod tests {
                 .is_empty(),
             "Noël"
         );
+        let profile = tablr_restaurants::profile::profile(&db, &staff)
+            .await
+            .unwrap();
+        assert_eq!(profile.cuisines, ["belgian", "brasserie"]);
+        assert!(!profile.listed, "the demo stays out of the Directory");
         assert_eq!(
             rules::booking_rules(&db, &staff).await.unwrap(),
             rules::BookingRules::default()
