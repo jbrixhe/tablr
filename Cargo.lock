@@ -2905,6 +2905,15 @@ dependencies = [
 [[package]]
 name = "tablr-directory"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "sqlx",
+ "tablr-platform",
+ "tablr-restaurants",
+ "tokio",
+ "unicode-normalization",
+ "uuid",
+]
 
 [[package]]
 name = "tablr-guests"
@@ -3001,6 +3010,7 @@ dependencies = [
  "sqlx",
  "tablr-availability",
  "tablr-bookings",
+ "tablr-directory",
  "tablr-guests",
  "tablr-identity",
  "tablr-notifications",

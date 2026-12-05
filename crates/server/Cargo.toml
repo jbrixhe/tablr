@@ -14,6 +14,7 @@ serde_json.workspace = true
 sqlx.workspace = true
 tablr-availability.workspace = true
 tablr-bookings.workspace = true
+tablr-directory.workspace = true
 tablr-guests.workspace = true
 tablr-identity.workspace = true
 tablr-notifications.workspace = true
