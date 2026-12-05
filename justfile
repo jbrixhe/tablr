@@ -31,6 +31,10 @@ run:
     export TABLR_TURNSTILE_SECRET="${TABLR_TURNSTILE_SECRET:-1x0000000000000000000000000000000AA}"
     cargo run -p tablr-server
 
+# The Booking Widget's development page (http://localhost:5173), against `just run`
+widget:
+    cd apps/widget && pnpm dev
+
 # Start Rauthy for logins (http://localhost:8080/auth/v1/) and Mailcrab for its emails (http://localhost:1080)
 auth:
     dev/rauthy/setup.sh
