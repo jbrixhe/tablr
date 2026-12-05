@@ -1,0 +1,10 @@
+@import "@tablr/ui/globals.css";
+@source "./";
+
+:host {
+  display: block;
+  font-family: var(--font);
+  color: var(--foreground);
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+}

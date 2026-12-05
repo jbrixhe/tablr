@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Booking Widget (development)</title>
+  </head>
+  <body
+    style="max-width: 32rem; margin: 2rem auto; font-family: Georgia, serif"
+  >
+    <h1>Chez Marie</h1>
+    <p>
+      A Restaurant's own page, with the widget below. Change the attributes in
+      the address:
+      <code>?restaurant=…&amp;lang=nl&amp;party=4&amp;date=2026-12-18</code>.
+    </p>
+    <div id="here"></div>
+    <script type="module">
+      import "/src/element.tsx";
+      const q = new URLSearchParams(location.search);
+      const el = document.createElement("tablr-booking");
+      el.setAttribute("server", q.get("server") ?? "http://localhost:8000");
+      el.setAttribute(
+        "restaurant",
+        q.get("restaurant") ?? "01a242da-a1eb-71fa-8c4d-a33da0516623",
+      );
+      for (const name of [
+        "lang",
+        "date",
+        "party",
+        "area",
+        "brand",
+        "brand-foreground",
+        "radius",
+        "font",
+      ]) {
+        if (q.has(name)) el.setAttribute(name, q.get(name));
+      }
+      const manage = new URLSearchParams(location.hash.slice(1)).get("manage");
+      if (manage) el.setAttribute("manage", manage);
+      document.getElementById("here").append(el);
+    </script>
+  </body>
+</html>

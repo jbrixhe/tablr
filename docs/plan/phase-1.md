@@ -250,3 +250,6 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D27 (M4, Manage Link):** a random token whose SHA-256 alone is stored; the browser sends it as `Authorization: Bearer`, and the link carries it after `#`, so it never reaches server logs. The Booking Widget gets it at once; an AI Assistant never does: the Guest receives it by email (M5), so only the Guest can confirm an Unverified Booking.
 - **D28 (M4, public API):** any website may call `/api/public/…` (CORS `*`), and the cross-site check of D24 does not apply there: it uses no cookies. Restaurants are addressed by id.
 - **D29 (M4, development):** without keys of its own, `just run` uses Cloudflare's published Turnstile test keys, with which every check passes.
+- **D30 (M4, widget):** the Booking Widget is one file, `tablr-booking.js`, defining `<tablr-booking>` with React inside (108 kB gzipped). Switching to Preact would roughly halve it; worth it only if the pilot's site feels slow.
+- **D31 (M4, widget):** the calendar offers every day of the Booking Window; a closed day says so once chosen, rather than the widget first fetching which days are open.
+- **D32 (M4, widget):** a refused time ("just taken") is cleared and the message shows next to the times, so the Guest picks another without losing what they typed.
