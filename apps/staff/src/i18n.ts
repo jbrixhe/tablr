@@ -73,6 +73,38 @@ const fr = {
   closeSeatingHint:
     "Plus personne ne pourra réserver à ce service ce jour-là. Les autres services restent ouverts.",
   closeToo: "Fermer aussi le service ?",
+  settings: "Réglages",
+  backToDay: "Retour au service",
+  rulesTab: "Règles de réservation",
+  scheduleTab: "Horaires",
+  confirmFirst: "Pour modifier les réglages, confirmez d'abord votre identité.",
+  confirmIdentity: "Confirmer mon identité",
+  saved: "Enregistré.",
+  bookingWindow: "Réservable jusqu'à",
+  bookingWindowUnit: "jours à l'avance",
+  minimumNotice: "Réserver au plus tard",
+  minimumNoticeUnit: "minutes avant l'arrivée",
+  approval: "Accepter à la main les grands groupes",
+  approvalFrom: "À partir de",
+  approvalUnit: "personnes",
+  changeCutoff: "Bloquer les modifications des clients",
+  changeCutoffUnit: "minutes avant le service",
+  arrivalInterval: "Heures d'arrivée proposées toutes les",
+  minutes: "minutes",
+  largestOnline: "Groupe le plus grand en ligne",
+  largestOnlineHint: "Au-delà, le client est invité à appeler.",
+  weekday: (n: number) => weekdayName(n, "fr"),
+  closedDay: "Fermé",
+  editDay: "Modifier",
+  addSeating: "Ajouter un service",
+  removeSeating: "Retirer",
+  seatingName: "Nom",
+  starts: "Début",
+  lastArrival: "Dernière arrivée",
+  ends: "Fin",
+  lastArrivalHint: "Par défaut, 1 h 30 avant la fin.",
+  scheduleAffects:
+    "Des réservations à venir utilisent ce service : modifiez-les ou annulez-les d'abord.",
   closures: "Fermetures",
   closuresTitle: "Fermetures à venir",
   noClosures: "Aucune fermeture prévue.",
@@ -203,6 +235,38 @@ const en: Words = {
   closeSeatingHint:
     "No one can book that Seating on that day any more. The day's other Seatings stay open.",
   closeToo: "Close the Seating too?",
+  settings: "Settings",
+  backToDay: "Back to service",
+  rulesTab: "Booking rules",
+  scheduleTab: "Opening hours",
+  confirmFirst: "To change the settings, first confirm who you are.",
+  confirmIdentity: "Confirm it's me",
+  saved: "Saved.",
+  bookingWindow: "Bookable up to",
+  bookingWindowUnit: "days ahead",
+  minimumNotice: "Book at the latest",
+  minimumNoticeUnit: "minutes before arrival",
+  approval: "Accept large parties by hand",
+  approvalFrom: "From",
+  approvalUnit: "people",
+  changeCutoff: "Stop Guests changing their booking",
+  changeCutoffUnit: "minutes before the Seating",
+  arrivalInterval: "Arrival times offered every",
+  minutes: "minutes",
+  largestOnline: "Largest party online",
+  largestOnlineHint: "Larger groups are asked to call.",
+  weekday: (n) => weekdayName(n, "en"),
+  closedDay: "Closed",
+  editDay: "Edit",
+  addSeating: "Add a Seating",
+  removeSeating: "Remove",
+  seatingName: "Name",
+  starts: "Starts",
+  lastArrival: "Last arrival",
+  ends: "Ends",
+  lastArrivalHint: "By default, 1 h 30 before the end.",
+  scheduleAffects:
+    "Upcoming bookings use this Seating: change or cancel them first.",
   closures: "Closures",
   closuresTitle: "Closures to come",
   noClosures: "No closures planned.",
@@ -269,6 +333,15 @@ export const words: Record<Language, Words> = { fr, en };
 /** A translated text in `lang`, else in any language it has. */
 export function pick(t: Record<string, string>, lang: Language): string {
   return t[lang] ?? Object.values(t)[0] ?? "";
+}
+
+/** Weekday 1 (Monday) to 7 (Sunday), as "lundi". */
+function weekdayName(n: number, lang: Language): string {
+  // 1 January 2024 was a Monday.
+  return new Date(Date.UTC(2024, 0, n)).toLocaleDateString(
+    lang === "fr" ? "fr-BE" : "en-GB",
+    { weekday: "long", timeZone: "UTC" },
+  );
 }
 
 /** `2027-01-15` as "vendredi 15 janvier". */

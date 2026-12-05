@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@tablr/ui/components/button";
 import { ApiError, logOut, pair, session, type Session } from "./api";
 import { DayView } from "./Day";
+import { Settings, type Section } from "./Settings";
 import { chooseLanguage, words, type Language } from "./i18n";
 
 /** Where a person's last chosen Restaurant is remembered. */
@@ -70,6 +71,19 @@ function PersonDay({
     );
   });
   const out = () => logOut().finally(() => location.assign("/"));
+  // The open settings are in the address, so confirming who one is comes
+  // back to them.
+  const [settings, setSettings] = useState<Section | null>(() => {
+    const s = new URLSearchParams(location.search).get("settings");
+    return s === "rules" || s === "schedule" ? s : null;
+  });
+  const showSettings = (s: Section | null) => {
+    const url = new URL(location.href);
+    if (s) url.searchParams.set("settings", s);
+    else url.searchParams.delete("settings");
+    history.replaceState(null, "", url);
+    setSettings(s);
+  };
 
   if (!chosen)
     return (
@@ -84,8 +98,25 @@ function PersonDay({
     localStorage.setItem(CHOSEN_KEY, id);
     setChosen(id);
   };
+  const manager =
+    session.me.agency ||
+    restaurants.find((r) => r.id === chosen)?.role === "manager";
+  if (manager && settings)
+    return (
+      <Settings
+        key={chosen}
+        restaurant={chosen}
+        section={settings}
+        confirmed={session.me.recently_confirmed}
+        lang={lang}
+        w={w}
+        onSection={showSettings}
+        onBack={() => showSettings(null)}
+      />
+    );
   return (
     <DayView
+      onSettings={manager ? () => showSettings("rules") : undefined}
       key={chosen}
       lang={lang}
       restaurant={chosen}

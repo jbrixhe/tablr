@@ -748,3 +748,103 @@ async fn changes_from_another_site_are_refused(pool: PgPool) {
         .await;
     assert_eq!(read.status, StatusCode::OK);
 }
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn a_manager_changes_the_rules_and_weekly_schedule_after_confirming(pool: PgPool) {
+    let w = world(pool).await;
+    let cookie = w
+        .log_in(Identity {
+            authenticated_ago: 3600,
+            ..marie()
+        })
+        .await
+        .unwrap();
+    let base = format!("/api/restaurants/{}", w.restaurant);
+    let c = session(&cookie);
+    let rules = w
+        .send("GET", &format!("{base}/rules"), Some(&c), None, &[])
+        .await;
+    assert_eq!(rules.body["approval_threshold"], 8);
+    let mut changed = rules.body.clone();
+    changed["approval_threshold"] = serde_json::json!(10);
+    changed["change_cutoff_minutes"] = serde_json::json!(120);
+    let refused = w
+        .send(
+            "PUT",
+            &format!("{base}/rules"),
+            Some(&c),
+            Some(changed.clone()),
+            &[],
+        )
+        .await;
+    assert_eq!(refused.body["error"], "confirmation_required");
+
+    w.fake.next_login(marie());
+    let start = w.call("GET", "/auth/confirm", Some(&cookie)).await;
+    w.through_identity_server(&start.location.unwrap()).await;
+    let saved = w
+        .send(
+            "PUT",
+            &format!("{base}/rules"),
+            Some(&c),
+            Some(changed),
+            &[],
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    assert_eq!(saved.body["approval_threshold"], 10);
+    assert_eq!(saved.body["change_cutoff_minutes"], 120);
+    let mut wrong = saved.body.clone();
+    wrong["arrival_interval_minutes"] = serde_json::json!(7);
+    let invalid = w
+        .send("PUT", &format!("{base}/rules"), Some(&c), Some(wrong), &[])
+        .await;
+    assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Friday: lunch, and a dinner ending after midnight.
+    let friday = serde_json::json!([
+        { "name": { "fr": "Dîner" }, "starts": "19:00", "ends": "00:30" },
+        { "name": { "fr": "Midi" }, "starts": "12:00", "last_arrival": "13:30", "ends": "14:30" },
+    ]);
+    let week = w
+        .send(
+            "PUT",
+            &format!("{base}/schedule/5"),
+            Some(&c),
+            Some(friday),
+            &[],
+        )
+        .await;
+    assert_eq!(week.status, StatusCode::OK, "{:?}", week.body);
+    let fri = &week.body["days"][4];
+    assert_eq!(fri["weekday"], 5);
+    assert_eq!(fri["seatings"][0]["starts"], "12:00");
+    assert_eq!(fri["seatings"][1]["last_arrival"], "23:00");
+    assert_eq!(week.body["days"][0]["seatings"], serde_json::json!([]));
+    assert_eq!(week.body["languages"][0], "fr");
+
+    let overlap = serde_json::json!([
+        { "name": { "fr": "A" }, "starts": "12:00", "ends": "15:00" },
+        { "name": { "fr": "B" }, "starts": "14:00", "ends": "16:00" },
+    ]);
+    let refused = w
+        .send(
+            "PUT",
+            &format!("{base}/schedule/5"),
+            Some(&c),
+            Some(overlap),
+            &[],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let bad_day = w
+        .send(
+            "PUT",
+            &format!("{base}/schedule/8"),
+            Some(&c),
+            Some(serde_json::json!([])),
+            &[],
+        )
+        .await;
+    assert_eq!(bad_day.status, StatusCode::BAD_REQUEST);
+}

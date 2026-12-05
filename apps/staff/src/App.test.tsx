@@ -1,7 +1,15 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Closure, Day, GuestRecord, Me, StaffBooking } from "./api";
+import type {
+  BookingRules,
+  Closure,
+  Day,
+  GuestRecord,
+  Me,
+  Schedule,
+  StaffBooking,
+} from "./api";
 import { App } from "./App";
 import { addDays, nowTime, today } from "./i18n";
 
@@ -66,6 +74,8 @@ let sent: { method: string; url: string; body: unknown }[];
 let refuse: string | null;
 let records: Record<string, GuestRecord>;
 let closed: Closure[];
+let rules: BookingRules;
+let week: Schedule;
 
 function reply(status: number, body?: unknown) {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -89,6 +99,32 @@ beforeEach(() => {
   refuse = null;
   records = {};
   closed = [];
+  sessionStorage.clear();
+  rules = {
+    booking_window_days: 90,
+    minimum_notice_minutes: 60,
+    approval_threshold: 8,
+    change_cutoff_minutes: null,
+    arrival_interval_minutes: 15,
+    largest_online_party: 20,
+  };
+  week = {
+    languages: ["fr", "en"],
+    days: [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
+      weekday,
+      seatings:
+        weekday >= 3
+          ? [
+              {
+                name: { fr: "Dîner", en: "Dinner" },
+                starts: "19:00",
+                last_arrival: "21:30",
+                ends: "23:00",
+              },
+            ]
+          : [],
+    })),
+  };
   days = {};
   vi.stubGlobal(
     "fetch",
@@ -110,6 +146,25 @@ beforeEach(() => {
           : reply(401, { error: "unauthorized" });
       const day = url.match(/^\/api\/restaurants\/([^/]+)\/day\?date=(.+)$/);
       if (day) return reply(200, days[day[1]] ?? dayOf(day[1], []));
+      if (url.endsWith("/rules") || url.match(/\/schedule(\/\d)?$/)) {
+        if (method === "GET")
+          return reply(200, url.endsWith("/rules") ? rules : week);
+        const body = JSON.parse(String(init.body));
+        sent.push({ method, url, body });
+        if (refuse) return reply(403, { error: refuse, message: "refused" });
+        if (url.endsWith("/rules")) {
+          rules = body;
+          return reply(200, rules);
+        }
+        const n = Number(url.slice(-1));
+        week.days[n - 1].seatings = body.map(
+          (x: { last_arrival: string | null }) => ({
+            ...x,
+            last_arrival: x.last_arrival ?? "21:30",
+          }),
+        );
+        return reply(200, week);
+      }
       if (url.endsWith("/closures") && method === "GET")
         return reply(200, closed);
       if (url.endsWith("/closures") && method === "POST") {
@@ -208,6 +263,7 @@ describe("the Staff app", () => {
       name: "Marie",
       language: "en",
       agency: false,
+      recently_confirmed: false,
       restaurants: [{ id: CHEZ_MARIE, name: "Chez Marie", role: "manager" }],
     };
     days[CHEZ_MARIE] = dayOf("Chez Marie", [
@@ -263,6 +319,7 @@ describe("the Staff app", () => {
       name: "Marie",
       language: "fr",
       agency: false,
+      recently_confirmed: false,
       restaurants: [{ id: CHEZ_MARIE, name: "Chez Marie", role: "staff" }],
     };
     days[CHEZ_MARIE] = dayOf("Chez Marie", []);
@@ -285,6 +342,7 @@ describe("the Staff app", () => {
       name: "Marie",
       language: "fr",
       agency: false,
+      recently_confirmed: false,
       restaurants: [
         { id: CHEZ_MARIE, name: "Chez Marie", role: "manager" },
         { id: BISTRO, name: "Le Bistro", role: "staff" },
@@ -763,5 +821,158 @@ describe("guest records", () => {
         },
       },
     ]);
+  });
+});
+
+describe("settings", () => {
+  const manager = (
+    recently_confirmed: boolean,
+    role: "manager" | "staff" = "manager",
+  ) => {
+    me = {
+      person: "p1",
+      name: "Marie",
+      language: "fr",
+      agency: false,
+      recently_confirmed,
+      restaurants: [{ id: CHEZ_MARIE, name: "Chez Marie", role }],
+    };
+    render(<App />);
+  };
+
+  it("are for managers only", async () => {
+    manager(true, "staff");
+    await screen.findByRole("button", { name: "Clients" });
+    expect(screen.queryByRole("button", { name: "Réglages" })).toBeNull();
+  });
+
+  it("let a confirmed manager change the booking rules", async () => {
+    manager(true);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Réglages" }));
+    expect(location.search).toContain("settings=rules");
+    const from = await screen.findByLabelText(
+      "Accepter à la main les grands groupes",
+      {
+        selector: "input[type=number]",
+      },
+    );
+    await user.clear(from);
+    await user.type(from, "10");
+    await user.click(
+      screen.getByLabelText("Bloquer les modifications des clients"),
+    );
+    await user.click(screen.getByRole("button", { name: "Enregistrer" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Enregistré.");
+    expect(sent).toEqual([
+      {
+        method: "PUT",
+        url: `/api/restaurants/${CHEZ_MARIE}/rules`,
+        body: { ...rules, approval_threshold: 10, change_cutoff_minutes: 120 },
+      },
+    ]);
+    await user.click(screen.getByRole("button", { name: "Retour au service" }));
+    expect(
+      await screen.findByRole("button", { name: "Réglages" }),
+    ).toBeInTheDocument();
+    expect(location.search).not.toContain("settings");
+  });
+
+  it("ask an unconfirmed manager to confirm first", async () => {
+    manager(false);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Réglages" }));
+    expect(
+      await screen.findByText(
+        "Pour modifier les réglages, confirmez d'abord votre identité.",
+      ),
+    ).toBeInTheDocument();
+    expect(await screen.findByLabelText("Réservable jusqu'à")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Enregistrer" })).toBeDisabled();
+  });
+
+  it("keep a change when the confirmation lapsed meanwhile", async () => {
+    manager(true);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Réglages" }));
+    const window = await screen.findByLabelText("Réservable jusqu'à");
+    await user.clear(window);
+    await user.type(window, "60");
+    refuse = "confirmation_required";
+    await user.click(screen.getByRole("button", { name: "Enregistrer" }));
+    expect(
+      await screen.findByRole("button", { name: "Confirmer mon identité" }),
+    ).toBeInTheDocument();
+    expect(
+      JSON.parse(sessionStorage.getItem("tablr.draft.rules")!),
+    ).toMatchObject({
+      booking_window_days: 60,
+    });
+  });
+
+  it("let a manager change a day of the weekly schedule", async () => {
+    manager(true);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Réglages" }));
+    await user.click(screen.getByRole("button", { name: "Horaires" }));
+    const friday = await screen.findByRole("listitem", { name: "vendredi" });
+    expect(within(friday).getByText("Dîner 19:00–23:00")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("listitem", { name: "lundi" })).getByText(
+        "Fermé",
+      ),
+    ).toBeInTheDocument();
+    await user.click(within(friday).getByRole("button", { name: "Modifier" }));
+    const form = screen.getByRole("form", { name: "vendredi" });
+    await user.click(
+      within(form).getByRole("button", { name: "Ajouter un service" }),
+    );
+    const lunch = within(form).getByRole("listitem", { name: "Nom 2" });
+    await user.type(within(lunch).getByLabelText("Nom (FR)"), "Midi");
+    const starts = within(lunch).getByLabelText("Début");
+    await user.clear(starts);
+    await user.type(starts, "12:00");
+    const ends = within(lunch).getByLabelText("Fin");
+    await user.clear(ends);
+    await user.type(ends, "14:30");
+    await user.click(within(form).getByRole("button", { name: "Enregistrer" }));
+    const after = await screen.findByRole("listitem", { name: "vendredi" });
+    expect(
+      within(after).getByText("Dîner 19:00–23:00 · Midi 12:00–14:30"),
+    ).toBeInTheDocument();
+    expect(sent[0]).toEqual({
+      method: "PUT",
+      url: `/api/restaurants/${CHEZ_MARIE}/schedule/5`,
+      body: [
+        {
+          name: { fr: "Dîner", en: "Dinner" },
+          starts: "19:00",
+          last_arrival: "21:30",
+          ends: "23:00",
+        },
+        {
+          name: { fr: "Midi" },
+          starts: "12:00",
+          last_arrival: null,
+          ends: "14:30",
+        },
+      ],
+    });
+  });
+
+  it("say when upcoming bookings stand in the way", async () => {
+    manager(true);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Réglages" }));
+    await user.click(screen.getByRole("button", { name: "Horaires" }));
+    const friday = await screen.findByRole("listitem", { name: "vendredi" });
+    await user.click(within(friday).getByRole("button", { name: "Modifier" }));
+    const form = screen.getByRole("form", { name: "vendredi" });
+    await user.click(within(form).getByRole("button", { name: "Retirer" }));
+    refuse = "affects_bookings";
+    await user.click(within(form).getByRole("button", { name: "Enregistrer" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent(
+      "Des réservations à venir utilisent ce service",
+    );
   });
 });

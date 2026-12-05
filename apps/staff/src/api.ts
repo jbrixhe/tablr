@@ -11,6 +11,8 @@ export type Me = {
   name: string;
   language: string;
   agency: boolean;
+  /** Whether a Sensitive Action needs no fresh confirmation now. */
+  recently_confirmed: boolean;
   restaurants: MyRestaurant[];
 };
 
@@ -281,6 +283,72 @@ export function closeSeating(
     starts,
     note,
   });
+}
+
+/** How Guests may book online. */
+export type BookingRules = {
+  booking_window_days: number;
+  minimum_notice_minutes: number;
+  /** Party Size from which a Booking waits for Staff; null is off. */
+  approval_threshold: number | null;
+  /** Minutes before the Seating after which Guests cannot change; null is off. */
+  change_cutoff_minutes: number | null;
+  arrival_interval_minutes: number;
+  largest_online_party: number;
+};
+
+export function rules(restaurant: string): Promise<BookingRules> {
+  return call("GET", `/api/restaurants/${restaurant}/rules`);
+}
+
+export function changeRules(
+  restaurant: string,
+  r: BookingRules,
+): Promise<BookingRules> {
+  return call("PUT", `/api/restaurants/${restaurant}/rules`, r);
+}
+
+export type SeatingPlan = {
+  name: Translated;
+  starts: string;
+  last_arrival: string;
+  ends: string;
+};
+
+export type Schedule = {
+  /** Seating names are given in these; the first is required. */
+  languages: string[];
+  /** Monday (1) to Sunday (7). */
+  days: { weekday: number; seatings: SeatingPlan[] }[];
+};
+
+export function schedule(restaurant: string): Promise<Schedule> {
+  return call("GET", `/api/restaurants/${restaurant}/schedule`);
+}
+
+export function changeDay(
+  restaurant: string,
+  weekday: number,
+  seatings: {
+    name: Translated;
+    starts: string;
+    last_arrival: string | null;
+    ends: string;
+  }[],
+): Promise<Schedule> {
+  return call(
+    "PUT",
+    `/api/restaurants/${restaurant}/schedule/${weekday}`,
+    seatings,
+  );
+}
+
+/** Sends a person to confirm who they are, then back here. */
+export function confirmIdentity(lang: string): void {
+  const back = location.pathname + location.search;
+  location.assign(
+    `/auth/confirm?return_to=${encodeURIComponent(back)}&lang=${lang}`,
+  );
 }
 
 export type Guest = {

@@ -537,3 +537,20 @@ async fn the_tablet_closes_a_seating_once_its_bookings_are_cancelled(pool: PgPoo
     let (_, day) = t.call("GET", "/day?date=2027-08-04", None).await;
     assert_eq!(day["seatings"], json!([]));
 }
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn the_tablet_reads_the_rules_and_schedule_but_cannot_change_them(pool: PgPool) {
+    let t = tablet(pool).await;
+    let (status, rules) = t.call("GET", "/rules", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, refused) = t.call("PUT", "/rules", Some(rules)).await;
+    assert_eq!(
+        (status, refused["error"].clone()),
+        (StatusCode::FORBIDDEN, json!("forbidden"))
+    );
+    let (status, week) = t.call("GET", "/schedule", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(week["days"].as_array().unwrap().len(), 7);
+    let (status, _) = t.call("PUT", "/schedule/1", Some(json!([]))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
