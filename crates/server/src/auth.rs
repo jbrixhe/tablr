@@ -138,6 +138,7 @@ impl IntoResponse for ApiError {
 fn identity_status(e: &IdentityError) -> (StatusCode, &'static str) {
     match e {
         IdentityError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+        IdentityError::NeedsConfirmation => (StatusCode::FORBIDDEN, "confirmation_required"),
         IdentityError::Invalid(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
         IdentityError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
         IdentityError::LastManager => (StatusCode::CONFLICT, "last_manager"),

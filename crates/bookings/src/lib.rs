@@ -355,6 +355,7 @@ pub async fn create_booking(
         .map(|a| a.tables.clone())
         .unwrap_or_default();
     hold(&mut tx, id, &tables, &seating).await?;
+    lifecycle::by_agency(&mut tx, actor, "booking.created", id).await?;
     tx.commit().await?;
 
     Ok(Booking {

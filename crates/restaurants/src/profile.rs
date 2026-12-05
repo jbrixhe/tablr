@@ -7,7 +7,9 @@
 //! coordinates entered at setup, for "near me" search (Q73).
 
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::types::Json;
+use tablr_platform::audit;
 use tablr_platform::{actor::Actor, db::Db};
 
 use crate::{SetupError, text::Translated};
@@ -505,9 +507,7 @@ pub async fn profile(db: &Db, actor: &Actor) -> Result<Profile, SetupError> {
 
 /// Replaces the Restaurant's Profile. Managers only. Returns it as saved.
 pub async fn set_profile(db: &Db, actor: &Actor, profile: Profile) -> Result<Profile, SetupError> {
-    if !actor.is_manager() {
-        return Err(SetupError::Forbidden);
-    }
+    crate::require_sensitive(actor)?;
     let mut tx = db.begin(actor).await?;
     let languages: Vec<String> = sqlx::query_scalar("SELECT languages FROM restaurants")
         .fetch_optional(&mut *tx)
@@ -555,6 +555,7 @@ pub async fn set_profile(db: &Db, actor: &Actor, profile: Profile) -> Result<Pro
     .bind(Json(&p.cancellation_policy))
     .execute(&mut *tx)
     .await?;
+    audit::record(&mut tx, actor, "profile.changed", json!({})).await?;
     tx.commit().await?;
     Ok(p)
 }

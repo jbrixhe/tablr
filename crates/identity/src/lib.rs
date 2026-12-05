@@ -12,6 +12,8 @@ use tablr_platform::actor::Role;
 pub enum IdentityError {
     #[error("not allowed")]
     Forbidden,
+    #[error("confirm who you are first: this is a Sensitive Action")]
+    NeedsConfirmation,
     #[error("{0}")]
     Invalid(String),
     #[error("{0} not found")]

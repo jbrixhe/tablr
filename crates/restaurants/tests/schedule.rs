@@ -38,6 +38,7 @@ async fn restaurant(db: &Db) -> (Actor, Actor) {
             person: PersonId::new(),
             role,
         },
+        confirmed: true,
     };
     (member(Role::Manager), member(Role::Staff))
 }

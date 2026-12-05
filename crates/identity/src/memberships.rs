@@ -46,7 +46,7 @@ pub async fn invite(
     actor: &Actor,
     invitation: Invitation,
 ) -> Result<PersonId, IdentityError> {
-    require_manager(actor)?;
+    require_sensitive(actor)?;
     let email = invitation.email.trim().to_lowercase();
     let name = invitation.name.trim();
     if !valid_email(&email) {
@@ -133,7 +133,7 @@ pub async fn set_role(
     person: PersonId,
     role: Role,
 ) -> Result<(), IdentityError> {
-    require_manager(actor)?;
+    require_sensitive(actor)?;
     let mut tx = db.begin(actor).await?;
     let current = lock_members(&mut tx, person).await?;
     if current == role {
@@ -159,7 +159,7 @@ pub async fn set_role(
 /// Removes a Member from the Restaurant (they keep their login and any other
 /// Restaurant). Managers only; the last Manager cannot be removed.
 pub async fn remove(db: &Db, actor: &Actor, person: PersonId) -> Result<(), IdentityError> {
-    require_manager(actor)?;
+    require_sensitive(actor)?;
     let mut tx = db.begin(actor).await?;
     let role = lock_members(&mut tx, person).await?;
     sqlx::query("DELETE FROM memberships WHERE person_id = $1")
@@ -267,6 +267,16 @@ fn require_manager(actor: &Actor) -> Result<(), IdentityError> {
         Ok(())
     } else {
         Err(IdentityError::Forbidden)
+    }
+}
+
+/// Managing Memberships is a Sensitive Action.
+fn require_sensitive(actor: &Actor) -> Result<(), IdentityError> {
+    require_manager(actor)?;
+    if actor.confirmed {
+        Ok(())
+    } else {
+        Err(IdentityError::NeedsConfirmation)
     }
 }
 

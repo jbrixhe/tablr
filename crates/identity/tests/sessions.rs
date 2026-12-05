@@ -49,6 +49,7 @@ async fn setup(pool: &PgPool) -> (Db, tablr_platform::actor::RestaurantId) {
         &Actor {
             restaurant: r,
             who: Who::Agency { person: agency },
+            confirmed: true,
         },
         Invitation {
             email: "marie@x.be".into(),
@@ -99,7 +100,7 @@ async fn a_member_stays_logged_in_while_using_tablr_every_month(pool: PgPool) {
             .is_none()
     );
 
-    let actor = actor_in(&db, &used, r).await.unwrap();
+    let actor = actor_in(&db, &used, r, t0 + days(25)).await.unwrap();
     assert!(actor.is_manager());
     assert_eq!(purge_expired(&db, t0 + days(85)).await.unwrap(), 1);
 }
@@ -128,7 +129,7 @@ async fn the_agency_logs_in_again_after_twelve_hours(pool: PgPool) {
             .is_none()
     );
     // The Agency acts in any Restaurant, as the Agency.
-    let actor = actor_in(&db, &busy, r).await.unwrap();
+    let actor = actor_in(&db, &busy, r, t0).await.unwrap();
     assert!(matches!(actor.who, Who::Agency { .. }));
 }
 
@@ -153,7 +154,7 @@ async fn a_member_acts_only_where_they_work(pool: PgPool) {
     let (token, session) = log_in(&db, &proof("r-marie", Some("marie@x.be"), false, t0), t0)
         .await
         .unwrap();
-    assert!(actor_in(&db, &session, other).await.is_err());
+    assert!(actor_in(&db, &session, other, t0).await.is_err());
     close(&db, &token).await.unwrap();
     assert!(authenticate(&db, &token, t0).await.unwrap().is_none());
 }

@@ -4,6 +4,8 @@
 
 use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tablr_platform::audit;
 use tablr_platform::{actor::Actor, db::Db};
 
 use crate::SetupError;
@@ -112,9 +114,7 @@ pub async fn set_booking_rules(
     actor: &Actor,
     rules: BookingRules,
 ) -> Result<(), SetupError> {
-    if !actor.is_manager() {
-        return Err(SetupError::Forbidden);
-    }
+    crate::require_sensitive(actor)?;
     rules.validate()?;
     let mut tx = db.begin(actor).await?;
     sqlx::query(
@@ -130,6 +130,7 @@ pub async fn set_booking_rules(
     .bind(rules.largest_online_party)
     .execute(&mut *tx)
     .await?;
+    audit::record(&mut tx, actor, "booking_rules.changed", json!(rules)).await?;
     tx.commit().await?;
     Ok(())
 }

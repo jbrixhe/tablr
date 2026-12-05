@@ -177,11 +177,13 @@ pub async fn close(db: &Db, token: &Token) -> Result<(), IdentityError> {
 }
 
 /// The Actor a session acts as inside `restaurant`: the person's Membership
-/// there, or the Agency in any Restaurant.
+/// there, or the Agency in any Restaurant; confirmed for Sensitive Actions if
+/// the session was confirmed in the last 10 minutes.
 pub async fn actor_in(
     db: &Db,
     session: &Session,
     restaurant: RestaurantId,
+    now: Timestamp,
 ) -> Result<Actor, IdentityError> {
     if session.agency {
         let mut tx = db.begin_privileged(&Privileged::Login).await?;
@@ -197,6 +199,7 @@ pub async fn actor_in(
                 who: Who::Agency {
                     person: session.person,
                 },
+                confirmed: session.confirmed_recently(now),
             })
         } else {
             Err(IdentityError::NotFound("Restaurant"))
@@ -220,6 +223,7 @@ pub async fn actor_in(
             person: session.person,
             role: parse_role(&role)?,
         },
+        confirmed: session.confirmed_recently(now),
     })
 }
 

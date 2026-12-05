@@ -52,6 +52,7 @@ pub async fn restaurant(db: &Db, tables: &[(&'static str, i32, i32)]) -> Restaur
             person: PersonId::new(),
             role,
         },
+        confirmed: true,
     };
     let manager = member(Role::Manager);
     let salle = add_area(db, &manager, Translated::of([("fr", "Salle")]))
@@ -108,6 +109,7 @@ pub async fn restaurant(db: &Db, tables: &[(&'static str, i32, i32)]) -> Restaur
         public: Actor {
             restaurant: r.id,
             who: Who::Public,
+            confirmed: false,
         },
         tables: ids,
     }

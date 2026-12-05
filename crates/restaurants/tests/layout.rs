@@ -25,6 +25,7 @@ fn as_role(restaurant: &Restaurant, role: Role) -> Actor {
             person: PersonId::new(),
             role,
         },
+        confirmed: true,
     }
 }
 
@@ -136,6 +137,7 @@ async fn staff_and_devices_cannot_change_the_layout(pool: PgPool) {
     let device = Actor {
         restaurant: restaurant.id,
         who: Who::PairedDevice(DeviceId::new()),
+        confirmed: true,
     };
     for actor in [staff, device] {
         assert!(matches!(

@@ -2,9 +2,24 @@
 //!
 //! Every function takes the [`Actor`](tablr_platform::actor::Actor) it acts
 //! for; most changes need a Manager (Staff may add Schedule Exceptions).
-//! HTTP endpoints arrive in M3.
+//! Every change a Manager alone may make is a Sensitive Action: it also
+//! needs a recent confirmation of who they are. Every change is recorded in
+//! the Audit Log.
 
 pub mod guard;
+
+use tablr_platform::actor::Actor;
+
+/// A Sensitive Action: a Manager (or the Agency), recently confirmed.
+pub(crate) fn require_sensitive(actor: &Actor) -> Result<(), SetupError> {
+    if !actor.is_manager() {
+        Err(SetupError::Forbidden)
+    } else if !actor.confirmed {
+        Err(SetupError::NeedsConfirmation)
+    } else {
+        Ok(())
+    }
+}
 pub mod layout;
 pub mod profile;
 pub mod rules;
@@ -16,6 +31,8 @@ pub mod text;
 pub enum SetupError {
     #[error("only a Manager may change the Restaurant's setup")]
     Forbidden,
+    #[error("confirm who you are first: this is a Sensitive Action")]
+    NeedsConfirmation,
     #[error("{0}")]
     Invalid(String),
     #[error("{0} not found")]
