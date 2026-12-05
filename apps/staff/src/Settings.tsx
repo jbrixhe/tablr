@@ -1,8 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@tablr/ui/components/button";
 import { ChevronLeft } from "lucide-react";
 import {
-  ApiError,
   changeDay,
   changeRules,
   confirmIdentity,
@@ -13,12 +12,11 @@ import {
   type SeatingPlan,
 } from "./api";
 import { pick, type Language, type Words } from "./i18n";
+import { LayoutSettings, ProfileSettings } from "./SetupSettings";
+import { Field, input, takeDraft, useSave, type Gate } from "./settingsKit";
 
-const input =
-  "h-11 rounded-md border border-input bg-background px-3 text-base outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60";
-
-export type Section = "rules" | "schedule";
-const SECTIONS: Section[] = ["rules", "schedule"];
+export const SECTIONS = ["rules", "schedule", "layout", "profile"] as const;
+export type Section = (typeof SECTIONS)[number];
 
 /**
  * A Manager's settings. Every change is a Sensitive Action: without a
@@ -51,6 +49,8 @@ export function Settings({
   const label: Record<Section, string> = {
     rules: w.rulesTab,
     schedule: w.scheduleTab,
+    layout: w.layoutTab,
+    profile: w.profileTab,
   };
   return (
     <div className="min-h-screen">
@@ -89,6 +89,22 @@ export function Settings({
         {section === "rules" && (
           <RulesForm restaurant={restaurant} gate={gate} w={w} />
         )}
+        {section === "layout" && (
+          <LayoutSettings
+            restaurant={restaurant}
+            gate={gate}
+            lang={lang}
+            w={w}
+          />
+        )}
+        {section === "profile" && (
+          <ProfileSettings
+            restaurant={restaurant}
+            gate={gate}
+            lang={lang}
+            w={w}
+          />
+        )}
         {section === "schedule" && (
           <WeeklySchedule
             restaurant={restaurant}
@@ -98,82 +114,6 @@ export function Settings({
           />
         )}
       </main>
-    </div>
-  );
-}
-
-type Gate = { locked: boolean; lapsed: () => void };
-
-/** A change not yet saved, kept across the trip to confirm who one is. */
-const DRAFT = "tablr.draft.";
-function takeDraft<T>(key: string): T | null {
-  const raw = sessionStorage.getItem(DRAFT + key);
-  sessionStorage.removeItem(DRAFT + key);
-  return raw ? (JSON.parse(raw) as T) : null;
-}
-function keepDraft(key: string, value: unknown) {
-  sessionStorage.setItem(DRAFT + key, JSON.stringify(value));
-}
-
-/** Saves, or says why not; a lapsed confirmation keeps the draft. */
-function useSave(w: Words, gate: Gate, draftKey: string) {
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(
-    null,
-  );
-  const save = async <T,>(draft: unknown, action: () => Promise<T>) => {
-    setBusy(true);
-    setMessage(null);
-    try {
-      const result = await action();
-      setMessage({ ok: true, text: w.saved });
-      return result;
-    } catch (e) {
-      if (e instanceof ApiError && e.code === "confirmation_required") {
-        keepDraft(draftKey, draft);
-        gate.lapsed();
-      } else if (e instanceof ApiError && e.code === "affects_bookings") {
-        setMessage({ ok: false, text: w.scheduleAffects });
-      } else {
-        setMessage({
-          ok: false,
-          text: e instanceof ApiError ? e.message : w.error,
-        });
-      }
-      return null;
-    } finally {
-      setBusy(false);
-    }
-  };
-  const note = message && (
-    <p
-      role={message.ok ? "status" : "alert"}
-      className={
-        message.ok
-          ? "text-sm text-emerald-700"
-          : "rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
-      }
-    >
-      {message.text}
-    </p>
-  );
-  return { busy, save, note };
-}
-
-function Field({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="py-3">
-      <p className="mb-1 font-medium">{label}</p>
-      <div className="flex flex-wrap items-center gap-2">{children}</div>
-      {hint && <p className="mt-1 text-sm text-muted-foreground">{hint}</p>}
     </div>
   );
 }

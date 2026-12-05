@@ -5,6 +5,8 @@ import type {
   BookingRules,
   Closure,
   Day,
+  Layout,
+  ProfileView,
   GuestRecord,
   Me,
   Schedule,
@@ -76,6 +78,8 @@ let records: Record<string, GuestRecord>;
 let closed: Closure[];
 let rules: BookingRules;
 let week: Schedule;
+let lay: Layout;
+let prof: ProfileView;
 
 function reply(status: number, body?: unknown) {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -125,6 +129,39 @@ beforeEach(() => {
           : [],
     })),
   };
+  lay = {
+    languages: ["fr", "en"],
+    areas: [{ id: "a1", name: { fr: "Salle", en: "Room" } }],
+    tables: [
+      { id: "t1", area: "a1", name: "T1", party_sizes: { min: 2, max: 4 } },
+      { id: "t2", area: "a1", name: "T2", party_sizes: { min: 2, max: 4 } },
+    ],
+    combinations: [],
+  };
+  prof = {
+    languages: ["fr", "en"],
+    cuisines: [
+      { key: "belgian", label: "Belge" },
+      { key: "french", label: "Française" },
+    ],
+    features: [{ key: "terrace", label: "Terrasse" }],
+    profile: {
+      cuisines: [],
+      features: [],
+      price_range: null,
+      speciality: {},
+      description: {},
+      address: null,
+      location: null,
+      phone: null,
+      email: null,
+      website: null,
+      listed: true,
+      booking_note: {},
+      confirmation_note: {},
+      cancellation_policy: {},
+    },
+  };
   days = {};
   vi.stubGlobal(
     "fetch",
@@ -146,6 +183,44 @@ beforeEach(() => {
           : reply(401, { error: "unauthorized" });
       const day = url.match(/^\/api\/restaurants\/([^/]+)\/day\?date=(.+)$/);
       if (day) return reply(200, days[day[1]] ?? dayOf(day[1], []));
+      const setup = url.match(
+        /\/(layout|areas|tables|combinations|profile)(\/[^/?]+)?(\?.*)?$/,
+      );
+      if (setup) {
+        const [, kind, id] = setup;
+        if (method === "GET")
+          return reply(200, kind === "profile" ? prof : lay);
+        const body = init.body ? JSON.parse(String(init.body)) : undefined;
+        sent.push({ method, url, body });
+        if (refuse) return reply(409, { error: refuse, message: "refused" });
+        if (kind === "profile") {
+          prof.profile = body;
+          return reply(200, prof);
+        }
+        if (kind === "tables" && method === "POST")
+          lay.tables.push({
+            id: `t${lay.tables.length + 1}`,
+            area: body.area,
+            name: body.name,
+            party_sizes: { min: body.min, max: body.max },
+          });
+        if (kind === "tables" && method === "PATCH")
+          lay.tables.find((t) => `/${t.id}` === id)!.party_sizes = body;
+        if (kind === "tables" && method === "DELETE")
+          lay.tables = lay.tables.filter((t) => `/${t.id}` !== id);
+        if (kind === "combinations" && method === "POST")
+          lay.combinations.push({
+            id: "c1",
+            area: "a1",
+            name: body.name,
+            tables: body.tables,
+            party_sizes: { min: body.min, max: body.max },
+          });
+        if (kind === "areas") lay.areas.push({ id: "a2", name: body.name });
+        return method === "POST"
+          ? reply(201, {})
+          : new Response(null, { status: 204 });
+      }
       if (url.endsWith("/rules") || url.match(/\/schedule(\/\d)?$/)) {
         if (method === "GET")
           return reply(200, url.endsWith("/rules") ? rules : week);
@@ -972,7 +1047,108 @@ describe("settings", () => {
     refuse = "affects_bookings";
     await user.click(within(form).getByRole("button", { name: "Enregistrer" }));
     expect(await within(form).findByRole("alert")).toHaveTextContent(
-      "Des réservations à venir utilisent ce service",
+      "Des réservations à venir en dépendent",
     );
+  });
+});
+
+describe("layout and profile settings", () => {
+  const open = async (tab: string) => {
+    me = {
+      person: "p1",
+      name: "Marie",
+      language: "fr",
+      agency: false,
+      recently_confirmed: true,
+      restaurants: [{ id: CHEZ_MARIE, name: "Chez Marie", role: "manager" }],
+    };
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Réglages" }));
+    await user.click(screen.getByRole("button", { name: tab }));
+    return user;
+  };
+
+  it("add, resize, join and remove tables", async () => {
+    const user = await open("Salle et tables");
+    const salle = await screen.findByRole("region", { name: "Salle" });
+    await user.type(within(salle).getByLabelText("Nom (Salle)"), "T3");
+    await user.click(
+      within(salle).getByRole("button", { name: "Ajouter une table" }),
+    );
+    expect(
+      await within(salle).findByRole("listitem", { name: "T3" }),
+    ).toBeInTheDocument();
+
+    const t1 = within(salle).getByRole("listitem", { name: "T1" });
+    const max = within(t1).getByLabelText("T1 à");
+    await user.clear(max);
+    await user.type(max, "6");
+    await user.click(within(t1).getByRole("button", { name: "Enregistrer" }));
+
+    await user.click(within(salle).getByLabelText("Joindre ces tables: T1"));
+    await user.click(within(salle).getByLabelText("Joindre ces tables: T2"));
+    await user.click(
+      within(salle).getByRole("button", { name: "Joindre ces tables" }),
+    );
+    expect(
+      await within(salle).findByRole("listitem", { name: "T1+T2" }),
+    ).toBeInTheDocument();
+
+    const t3 = within(salle).getByRole("listitem", { name: "T3" });
+    await user.click(within(t3).getByRole("button", { name: "Retirer" }));
+    await waitFor(() =>
+      expect(within(salle).queryByRole("listitem", { name: "T3" })).toBeNull(),
+    );
+    expect(
+      sent.map((x) => `${x.method} ${x.url.split("/").slice(4).join("/")}`),
+    ).toEqual([
+      "POST tables",
+      "PATCH tables/t1",
+      "POST combinations",
+      "DELETE tables/t3",
+    ]);
+    expect(sent[0].body).toEqual({ area: "a1", name: "T3", min: 2, max: 4 });
+    expect(sent[1].body).toEqual({ min: 2, max: 6 });
+    expect(sent[2].body).toEqual({
+      name: "T1+T2",
+      tables: ["t1", "t2"],
+      min: 5,
+      max: 8,
+    });
+  });
+
+  it("say why a table cannot go while it is booked", async () => {
+    const user = await open("Salle et tables");
+    const salle = await screen.findByRole("region", { name: "Salle" });
+    refuse = "affects_bookings";
+    const t2 = within(salle).getByRole("listitem", { name: "T2" });
+    await user.click(within(t2).getByRole("button", { name: "Retirer" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Des réservations à venir",
+    );
+  });
+
+  it("save the profile with at most three cuisines", async () => {
+    const user = await open("Profil");
+    await user.click(await screen.findByLabelText("Belge"));
+    await user.click(screen.getByLabelText("Terrasse"));
+    await user.selectOptions(screen.getByLabelText("Gamme de prix"), "€€");
+    await user.type(screen.getByLabelText("Spécialité (FR)"), "Moules-frites");
+    await user.type(screen.getByLabelText("Ville"), "Bruxelles");
+    await user.type(screen.getByLabelText("Latitude"), "50,8467");
+    await user.type(screen.getByLabelText("Longitude"), "4.3525");
+    await user.click(screen.getByLabelText("Visible dans l'annuaire Tablr"));
+    await user.click(screen.getByRole("button", { name: "Enregistrer" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Enregistré.");
+    expect(sent[0].body).toMatchObject({
+      cuisines: ["belgian"],
+      features: ["terrace"],
+      price_range: 2,
+      speciality: { fr: "Moules-frites" },
+      address: { street: "", postcode: "", city: "Bruxelles", country: "BE" },
+      location: { latitude: 50.8467, longitude: 4.3525 },
+      listed: false,
+    });
   });
 });
