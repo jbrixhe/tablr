@@ -12,6 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tablr-bookings.workspace = true
+tablr-guests.workspace = true
 tablr-platform.workspace = true
 tablr-restaurants.workspace = true
 thiserror.workspace = true
@@ -20,7 +21,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 tablr-availability.workspace = true
-tablr-guests.workspace = true
 tokio.workspace = true
 
 [lints]

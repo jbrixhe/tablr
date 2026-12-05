@@ -6,7 +6,8 @@
 /// An email's content, before it becomes HTML and text.
 pub(crate) struct Content<'a> {
     pub restaurant: &'a str,
-    pub hello: String,
+    /// The greeting; none in the Restaurant's own emails.
+    pub hello: Option<String>,
     /// Paragraphs before the details.
     pub lead: Vec<String>,
     /// Lines describing the Booking.
@@ -30,7 +31,9 @@ impl Content<'_> {
             r#"<p style="margin:0 0 24px;font-size:20px;font-weight:600">{}</p>"#,
             escape(self.restaurant)
         ));
-        h.push_str(&paragraph(&self.hello));
+        if let Some(hello) = &self.hello {
+            h.push_str(&paragraph(hello));
+        }
         for p in &self.lead {
             h.push_str(&paragraph(p));
         }
@@ -78,7 +81,11 @@ impl Content<'_> {
     }
 
     pub fn text(&self) -> String {
-        let mut t = vec![self.hello.clone(), String::new()];
+        let mut t = vec![];
+        if let Some(hello) = &self.hello {
+            t.push(hello.clone());
+            t.push(String::new());
+        }
         for p in &self.lead {
             t.push(p.clone());
             t.push(String::new());

@@ -20,9 +20,15 @@ use tablr_platform::{
 };
 use tablr_restaurants::{SetupError, layout::restaurant, profile::profile};
 
+use jiff::tz::TimeZone;
+use sqlx::types::Json;
+use tablr_restaurants::text::Translated;
+
 use crate::{
     guest::{About, GuestEmail, render},
     mailer::{Email, Mailer},
+    restaurant::{Booker, RestaurantEmail, SummaryLine, render_booking, render_summary},
+    settings::NotificationSettings,
 };
 
 id!(
@@ -34,6 +40,13 @@ id!(
 const REMIND_BEFORE: SignedDuration = SignedDuration::from_hours(24);
 /// …unless they booked this close to arriving: the confirmation is fresh (D44).
 const NO_REMINDER_WITHIN: SignedDuration = SignedDuration::from_hours(36);
+
+/// A request still waiting this long before Tablr declines it is recalled
+/// to the Restaurant, if it had at least twice as long to answer.
+const REQUEST_REMINDER_BEFORE: SignedDuration = SignedDuration::from_hours(1);
+/// The morning summary goes out from 08:00 until 11:00, Restaurant time.
+const SUMMARY_FROM_HOUR: i8 = 8;
+const SUMMARY_UNTIL_HOUR: i8 = 11;
 
 /// Events handled, and emails sent, per round at most.
 const BATCH: i64 = 50;
@@ -85,15 +98,50 @@ pub async fn prepare_due(
 
     let mut queued = 0;
     for (event_id, restaurant_id, booking_id, kind, by, status) in events {
-        let email = match (Event::parse(&kind), By::parse(&by), Status::parse(&status)) {
-            (Some(event), Some(by), Some(status)) => GuestEmail::after(event, by, status),
-            _ => None,
+        let (Some(event), Some(by), Some(status)) =
+            (Event::parse(&kind), By::parse(&by), Status::parse(&status))
+        else {
+            tracing::warn!(%event_id, kind, "an event Tablr cannot read: skipped");
+            continue;
         };
-        if let Some(email) = email
+        if let Some(email) = GuestEmail::after(event, by, status)
             && let Some(e) =
                 guest_email(db, settings, restaurant_id, booking_id, email, now).await?
         {
-            queue(&mut tx, restaurant_id, booking_id, email, &e, now).await?;
+            queue(
+                &mut tx,
+                restaurant_id,
+                Some(booking_id),
+                email.kind(),
+                &e,
+                now,
+            )
+            .await?;
+            queued += 1;
+        }
+        let to = recipient(&mut tx, restaurant_id).await?;
+        if let Some((address, chose)) = &to
+            && let Some(email) = RestaurantEmail::after(event, by, status, chose)
+        {
+            let e = restaurant_email(
+                db,
+                &mut tx,
+                settings,
+                restaurant_id,
+                booking_id,
+                email,
+                address,
+            )
+            .await?;
+            queue(
+                &mut tx,
+                restaurant_id,
+                Some(booking_id),
+                email.kind(),
+                &e,
+                now,
+            )
+            .await?;
             queued += 1;
         }
         sqlx::query("UPDATE booking_events SET handled_at = $2::timestamptz WHERE id = $1")
@@ -128,19 +176,267 @@ pub async fn prepare_due(
     for (restaurant_id, booking_id) in due {
         let email = GuestEmail::Reminder;
         if let Some(e) = guest_email(db, settings, restaurant_id, booking_id, email, now).await? {
-            queue(&mut tx, restaurant_id, booking_id, email, &e, now).await?;
+            queue(
+                &mut tx,
+                restaurant_id,
+                Some(booking_id),
+                email.kind(),
+                &e,
+                now,
+            )
+            .await?;
             queued += 1;
         }
     }
+
+    queued += request_reminders(db, &mut tx, settings, now).await?;
+    queued += morning_summaries(db, &mut tx, settings, now).await?;
     tx.commit().await?;
     Ok(queued)
+}
+
+/// Where the Restaurant wants its emails and which, unless it has no address.
+async fn recipient(
+    tx: &mut Tx,
+    restaurant_id: RestaurantId,
+) -> Result<Option<(String, NotificationSettings)>, NotifyError> {
+    type Row = (
+        Option<String>,
+        Option<bool>,
+        Option<bool>,
+        Option<bool>,
+        Option<bool>,
+    );
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT coalesce(s.email, p.email), s.new_bookings, s.changes, s.cancellations,
+                s.morning_summary
+         FROM restaurants r
+         LEFT JOIN notification_settings s ON s.restaurant_id = r.id
+         LEFT JOIN restaurant_profiles p ON p.restaurant_id = r.id
+         WHERE r.id = $1",
+    )
+    .bind(restaurant_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((Some(address), new_bookings, changes, cancellations, morning_summary)) = row else {
+        return Ok(None);
+    };
+    let all = NotificationSettings::default();
+    Ok(Some((
+        address,
+        NotificationSettings {
+            email: None,
+            new_bookings: new_bookings.unwrap_or(all.new_bookings),
+            changes: changes.unwrap_or(all.changes),
+            cancellations: cancellations.unwrap_or(all.cancellations),
+            morning_summary: morning_summary.unwrap_or(all.morning_summary),
+        },
+    )))
+}
+
+/// The email to the Restaurant about one Booking. Replies go to the Guest.
+async fn restaurant_email(
+    db: &Db,
+    tx: &mut Tx,
+    settings: &Settings,
+    restaurant_id: RestaurantId,
+    booking_id: BookingId,
+    email: RestaurantEmail,
+    address: &str,
+) -> Result<Email, NotifyError> {
+    // The name and address given for the Booking, else the Guest's.
+    type Row = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+    );
+    let (name, phone, guest_email, note, channel): Row = sqlx::query_as(
+        "SELECT coalesce(l.name, g.name), g.phone, coalesce(l.email, g.email), b.note, b.channel
+         FROM bookings b
+         LEFT JOIN manage_links l ON l.booking_id = b.id
+         LEFT JOIN guests g ON g.id = b.guest_id
+         WHERE b.id = $1",
+    )
+    .bind(booking_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let reader = reader(restaurant_id);
+    let booking = lifecycle::booking(db, &reader, booking_id).await?;
+    let restaurant = restaurant(db, &reader).await?;
+    let who = Booker {
+        name: name.unwrap_or_else(|| "—".into()),
+        phone,
+        email: guest_email,
+        note,
+        channel,
+    };
+    let (subject, content) =
+        render_booking(email, &restaurant, &booking, &who, &app_link(settings));
+    Ok(Email {
+        from_name: "Tablr".into(),
+        to_address: address.to_owned(),
+        to_name: Some(restaurant.name.clone()),
+        reply_to: who.email.clone(),
+        subject,
+        html: content.html(),
+        text: content.text(),
+    })
+}
+
+/// Requests still waiting an hour before Tablr declines them, recalled once.
+async fn request_reminders(
+    db: &Db,
+    tx: &mut Tx,
+    settings: &Settings,
+    now: Timestamp,
+) -> Result<usize, NotifyError> {
+    let due: Vec<(RestaurantId, BookingId)> = sqlx::query_as(
+        "SELECT b.restaurant_id, b.id FROM bookings b
+         WHERE b.status = 'pending'
+           AND b.expires_at > $1::timestamptz
+           AND b.expires_at <= $1::timestamptz + $2::interval
+           AND b.created_at <= b.expires_at - 2 * $2::interval
+           AND NOT EXISTS (SELECT 1 FROM emails e
+                           WHERE e.booking_id = b.id AND e.kind = 'restaurant.request_reminder')
+         LIMIT $3",
+    )
+    .bind(now.to_string())
+    .bind(format!("{} seconds", REQUEST_REMINDER_BEFORE.as_secs()))
+    .bind(BATCH)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut queued = 0;
+    for (restaurant_id, booking_id) in due {
+        let Some((address, _)) = recipient(tx, restaurant_id).await? else {
+            continue;
+        };
+        let email = RestaurantEmail::RequestReminder;
+        let e =
+            restaurant_email(db, tx, settings, restaurant_id, booking_id, email, &address).await?;
+        queue(tx, restaurant_id, Some(booking_id), email.kind(), &e, now).await?;
+        queued += 1;
+    }
+    Ok(queued)
+}
+
+/// Each morning, each Restaurant that wants it gets the day's Bookings, once.
+async fn morning_summaries(
+    db: &Db,
+    tx: &mut Tx,
+    settings: &Settings,
+    now: Timestamp,
+) -> Result<usize, NotifyError> {
+    let restaurants: Vec<(RestaurantId, String)> = sqlx::query_as(
+        "SELECT r.id, r.time_zone FROM restaurants r
+         LEFT JOIN notification_settings s ON s.restaurant_id = r.id
+         WHERE coalesce(s.morning_summary, true)",
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut queued = 0;
+    for (restaurant_id, time_zone) in restaurants {
+        let Ok(tz) = TimeZone::get(&time_zone) else {
+            continue;
+        };
+        let local = now.to_zoned_datetime(tz);
+        if !(SUMMARY_FROM_HOUR..SUMMARY_UNTIL_HOUR).contains(&local.hour()) {
+            continue;
+        }
+        let today = local.date();
+        let Ok(midnight) = local.start_of_day() else {
+            continue;
+        };
+        let sent: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM emails WHERE restaurant_id = $1
+                AND kind = 'restaurant.summary' AND created_at >= $2::timestamptz)",
+        )
+        .bind(restaurant_id)
+        .bind(midnight.timestamp().to_string())
+        .fetch_one(&mut **tx)
+        .await?;
+        if sent {
+            continue;
+        }
+        let Some((address, _)) = recipient(tx, restaurant_id).await? else {
+            continue;
+        };
+        type Row = (
+            Json<Translated>,
+            i64,
+            Option<String>,
+            i32,
+            String,
+            Option<String>,
+        );
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT b.seating_name, (extract(epoch FROM b.arrival_at) * 1000000)::int8,
+                    coalesce(l.name, g.name), b.party_size, b.status, b.note
+             FROM bookings b
+             LEFT JOIN manage_links l ON l.booking_id = b.id
+             LEFT JOIN guests g ON g.id = b.guest_id
+             WHERE b.restaurant_id = $1 AND b.seating_date = $2::date
+               AND b.status IN ('confirmed', 'pending')
+             ORDER BY b.seating_starts, b.arrival_at",
+        )
+        .bind(restaurant_id)
+        .bind(today.to_string())
+        .fetch_all(&mut **tx)
+        .await?;
+        let lines: Vec<SummaryLine> = rows
+            .into_iter()
+            .filter_map(|(seating, arrival, name, party_size, status, note)| {
+                Some(SummaryLine {
+                    seating: seating.0,
+                    arrival_at: Timestamp::from_microsecond(arrival).ok()?,
+                    name,
+                    party_size,
+                    pending: status == "pending",
+                    note,
+                })
+            })
+            .collect();
+        let restaurant = restaurant(db, &reader(restaurant_id)).await?;
+        let Some((subject, content)) =
+            render_summary(&restaurant, today, &lines, &app_link(settings))
+        else {
+            continue;
+        };
+        let e = Email {
+            from_name: "Tablr".into(),
+            to_address: address,
+            to_name: Some(restaurant.name.clone()),
+            reply_to: None,
+            subject,
+            html: content.html(),
+            text: content.text(),
+        };
+        queue(tx, restaurant_id, None, "restaurant.summary", &e, now).await?;
+        queued += 1;
+    }
+    Ok(queued)
+}
+
+/// Where Staff open Tablr; the Staff app arrives in M6.
+fn app_link(settings: &Settings) -> String {
+    format!("{}/", settings.public_url.trim_end_matches('/'))
+}
+
+/// Reads what an email shows as that Restaurant sees it.
+fn reader(restaurant: RestaurantId) -> Actor {
+    Actor {
+        restaurant,
+        who: Who::Public,
+        confirmed: false,
+    }
 }
 
 async fn queue(
     tx: &mut Tx,
     restaurant_id: RestaurantId,
-    booking_id: BookingId,
-    email: GuestEmail,
+    booking_id: Option<BookingId>,
+    kind: &str,
     e: &Email,
     now: Timestamp,
 ) -> Result<(), sqlx::Error> {
@@ -152,7 +448,7 @@ async fn queue(
     .bind(EmailId::new())
     .bind(restaurant_id)
     .bind(booking_id)
-    .bind(email.kind())
+    .bind(kind)
     .bind(&e.to_address)
     .bind(&e.to_name)
     .bind(&e.from_name)
@@ -194,12 +490,7 @@ async fn guest_email(
         return Ok(None);
     };
 
-    // Reads what the email shows as that Restaurant sees it.
-    let reader = Actor {
-        restaurant: restaurant_id,
-        who: Who::Public,
-        confirmed: false,
-    };
+    let reader = reader(restaurant_id);
     let booking = lifecycle::booking(db, &reader, booking_id).await?;
     if booking.arrival_at <= now {
         return Ok(None);
