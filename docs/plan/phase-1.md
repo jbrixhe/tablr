@@ -194,6 +194,7 @@ Documentation for AI Assistants (7b): a guide at `/llms.txt` (find, check availa
 Done so far:
 
 - **8a, privacy:** an hourly sweep erases Booking notes and their private links 30 days after the visit, anonymises Guests 24 months after their last Booking (per Restaurant, 6 to 120 months), forgets sent emails after 30 days and Audit Log entries after 12 months. A Manager deletes a Guest at their request from the Guest record, a Sensitive Action refused while the Guest has Bookings to come. The data processing agreement waits for the hosting contract.
+- **8b, breach procedure:** [one page](../operations/breach-procedure.md) (contain, assess, tell each affected Restaurant within 24 hours so it can notify the APD/GBA within 72, record) and an empty [breach register](../operations/breaches.md). Renovate's config has been in the repository since M0; the Renovate GitHub App still needs installing on the repository.
 - **Operations:** continuous encrypted backups to another EU provider with object lock, weekly automatic restore test, uptime checks and alerts (errors, failed logins, rate-limit spikes, restore failures, new Agency devices), unattended security updates, Renovate installed, and the one-page breach procedure.
 - **Pilot:** the pilot Restaurant (live since the pilot cut) runs a week of service on the complete phase 1, including AI Assistant Bookings; fix what it finds.
 
