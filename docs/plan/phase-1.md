@@ -45,7 +45,7 @@ Until the settings screens exist, the Agency sets the pilot Restaurant up (Table
 
 **The pilot cut is done when** the pilot Restaurant has run two weeks of real service with Bookings from its website and by phone, and no Table has been double-booked.
 
-### M0: Foundations and spikes
+### M0: Foundations and spikes ✅ (except the production skeleton, which waits for hosting)
 
 Close the open questions and lay the groundwork everything else relies on.
 
@@ -72,6 +72,8 @@ Close the open questions and lay the groundwork everything else relies on.
 - **Production skeleton:** OVH VPS with the OVH firewall closed, Cloudflare Tunnel for HTTP and SSH (behind Cloudflare Access), PostgreSQL, secrets kept encrypted in the repository with SOPS and age and decrypted on the server at deploy time, and a deploy that ships the health endpoint.
 
 **Demo:** `https://api.<domain>/health` answers through the Tunnel; CI is green; the spike verdict is written into ADR 0006.
+
+Waiting for hosting and the domain: the production skeleton (OVH VPS, Cloudflare Tunnel and Access, SOPS secrets, the deploy), and with it the demo's health check through the Tunnel. Everything else in M0 is done.
 
 ### M1: Restaurant setup ✅
 
@@ -144,7 +146,7 @@ Waiting for the Brevo account: verifying each Restaurant's domain with Brevo and
 
 **Demo:** every email of a Booking's life arrives from the pilot domain, in two languages.
 
-### M6: Staff app
+### M6: Staff app ✅
 
 React app (Vite) built with `packages/ui`, for Managers, Staff and Paired Devices, in the staff languages. The minimal part needed for the pilot cut is listed in [Pilot cut](#pilot-cut); the rest follows it.
 
