@@ -243,7 +243,7 @@ function NewBooking({
 
   if (done) {
     const manageUrl = done.manage
-      ? `${props.server.replace(/\/$/, "")}/book/${encodeURIComponent(props.restaurant)}#manage=${done.manage}`
+      ? `${props.server.replace(/\/$/, "")}/book/${encodeURIComponent(props.restaurant)}?lang=${lang}#manage=${done.manage}`
       : null;
     return (
       <div role="status">

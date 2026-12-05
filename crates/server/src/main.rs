@@ -129,6 +129,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         listener,
         http::app(AppState {
             db,
+            public_url: config.public_url.clone(),
+            widget_dir: config.widget_dir.clone(),
             auth,
             accounts,
             turnstile,

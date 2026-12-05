@@ -28,6 +28,10 @@ struct ApiDoc;
 #[derive(Clone)]
 pub struct AppState {
     pub db: Db,
+    /// Tablr's own address, e.g. `https://book.example.be`.
+    pub public_url: String,
+    /// The built Booking Widget (`apps/widget/dist`), served at `/widget/`.
+    pub widget_dir: Option<std::path::PathBuf>,
     /// `None` when logins are not configured.
     pub auth: Option<crate::auth::Auth>,
     /// `None` when Tablr cannot create Rauthy accounts (invitations then
@@ -41,16 +45,19 @@ pub struct AppState {
 /// The whole application: API routes, the OpenAPI document and request logging.
 pub fn app(state: AppState) -> Router {
     let state_for_origin = state.clone();
+    let site = crate::site::router(&state).with_state(state.clone());
     let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(health))
         .merge(crate::auth::routes())
         .merge(crate::people::routes())
         .merge(crate::public::routes())
+        .merge(crate::site::api_routes())
         .with_state(state)
         .split_for_parts();
 
     router
         .route("/openapi.json", get(move || async move { Json(api) }))
+        .merge(site)
         .layer(axum::middleware::from_fn_with_state(
             state_for_origin,
             same_origin,
@@ -181,6 +188,8 @@ mod tests {
             .unwrap();
         AppState {
             db: Db::from_pool(db),
+            public_url: "http://localhost:8000".into(),
+            widget_dir: None,
             auth: None,
             accounts: None,
             turnstile: None,
@@ -210,6 +219,8 @@ mod tests {
             get_json_with(
                 AppState {
                     db: Db::from_pool(pool),
+                    public_url: "http://localhost:8000".into(),
+                    widget_dir: None,
                     auth: None,
                     accounts: None,
                     turnstile: None,

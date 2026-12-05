@@ -29,6 +29,8 @@ run:
     # Cloudflare's published Turnstile test keys: every check passes.
     export TABLR_TURNSTILE_SITE_KEY="${TABLR_TURNSTILE_SITE_KEY:-1x00000000000000000000AA}"
     export TABLR_TURNSTILE_SECRET="${TABLR_TURNSTILE_SECRET:-1x0000000000000000000000000000000AA}"
+    # The server hosts the Booking Widget (/widget/, /book/…): build it once.
+    [ -f apps/widget/dist/tablr-booking.js ] || (cd apps/widget && pnpm build)
     cargo run -p tablr-server
 
 # The Booking Widget's development page (http://localhost:5173), against `just run`

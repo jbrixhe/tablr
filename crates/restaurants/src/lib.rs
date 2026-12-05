@@ -24,6 +24,7 @@ pub mod layout;
 pub mod profile;
 pub mod rules;
 pub mod schedule;
+pub mod schema_org;
 pub mod text;
 
 /// Why a setup change was refused.
