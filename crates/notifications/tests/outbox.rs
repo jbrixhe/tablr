@@ -24,7 +24,7 @@ use tablr_notifications::settings::{
 };
 use tablr_notifications::{
     mailer::{Email, MailError, Mailer},
-    outbox::{Round, Settings, prepare_due, send_due},
+    outbox::{Round, Settings, forget_sent, prepare_due, send_due},
 };
 use tablr_platform::{
     actor::{Actor, Privileged},
@@ -765,4 +765,27 @@ async fn only_a_confirmed_manager_chooses_where_emails_go(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(logged, 1);
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn sent_emails_are_forgotten_after_30_days(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let r = restaurant(&db, SALLE).await;
+    let inbox = Inbox::default();
+    book_online(&db, &r.public, online(2, at(19, 30), marie()), now())
+        .await
+        .unwrap();
+    assert_eq!(deliver(&db, &inbox, now()).await.sent, 1);
+    inbox.take();
+
+    let days = |n: i64| {
+        now()
+            .checked_add(SignedDuration::from_hours(24 * n))
+            .unwrap()
+    };
+    assert_eq!(forget_sent(&db, days(29)).await.unwrap(), 0);
+    assert_eq!(forget_sent(&db, days(31)).await.unwrap(), 1);
+    // Forgetting it does not send it again.
+    assert_eq!(deliver(&db, &inbox, days(31)).await.sent, 0);
+    assert!(inbox.take().is_empty());
 }

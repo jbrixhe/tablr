@@ -2971,6 +2971,7 @@ dependencies = [
 name = "tablr-platform"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.1.0",
  "serde",
  "serde_json",
  "sqlx",

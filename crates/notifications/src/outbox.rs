@@ -614,3 +614,29 @@ pub async fn send_due(db: &Db, mailer: &impl Mailer, now: Timestamp) -> Result<R
     tx.commit().await?;
     Ok(round)
 }
+
+/// How long Tablr keeps the record of an email (recipient, subject) once it
+/// was sent or given up.
+pub const EMAILS_KEPT_FOR_DAYS: i32 = 30;
+
+/// Deletes the records of emails sent or given up more than
+/// [`EMAILS_KEPT_FOR_DAYS`] ago. The outbox only looks back a day or so to
+/// avoid sending twice, so nothing it needs goes.
+pub async fn forget_sent(db: &Db, now: Timestamp) -> Result<u64, sqlx::Error> {
+    let mut tx = db
+        .begin_privileged(&Privileged::Job {
+            name: "forget sent emails",
+        })
+        .await?;
+    let gone = sqlx::query(
+        "DELETE FROM emails
+         WHERE COALESCE(sent_at, given_up_at) < $1::timestamptz - make_interval(days => $2)",
+    )
+    .bind(now.to_string())
+    .bind(EMAILS_KEPT_FOR_DAYS)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(gone)
+}

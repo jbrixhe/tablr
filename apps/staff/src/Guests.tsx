@@ -4,6 +4,8 @@ import { ChevronLeft } from "lucide-react";
 import {
   ApiError,
   changeGuest,
+  confirmIdentity,
+  eraseGuest,
   guestRecord,
   searchGuests,
   type Guest,
@@ -34,17 +36,21 @@ export function GuestsSheet({
   restaurant,
   lang,
   w,
+  manager = false,
   onClose,
 }: {
   restaurant: string;
   lang: Language;
   w: Words;
+  /** A Manager may delete a Guest at their request. */
+  manager?: boolean;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Guest[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [erased, setErased] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -77,7 +83,21 @@ export function GuestsSheet({
         >
           <ChevronLeft /> {w.back}
         </Button>
-        <GuestRecordPanel restaurant={restaurant} id={open} lang={lang} w={w} />
+        <GuestRecordPanel
+          restaurant={restaurant}
+          id={open}
+          lang={lang}
+          w={w}
+          onErased={
+            manager
+              ? () => {
+                  setFound((f) => f?.filter((g) => g.id !== open) ?? null);
+                  setErased(true);
+                  setOpen(null);
+                }
+              : undefined
+          }
+        />
       </Sheet>
     );
 
@@ -92,6 +112,11 @@ export function GuestsSheet({
         autoFocus
         onChange={(e) => setQuery(e.target.value)}
       />
+      {erased && (
+        <p role="status" className="mt-4 text-sm text-emerald-700">
+          {w.guestErased}
+        </p>
+      )}
       {failed && (
         <p role="alert" className="mt-4 text-destructive">
           {w.error}
@@ -106,7 +131,10 @@ export function GuestsSheet({
             <button
               type="button"
               className="w-full py-3 text-left hover:bg-muted/50"
-              onClick={() => setOpen(g.id)}
+              onClick={() => {
+                setErased(false);
+                setOpen(g.id);
+              }}
             >
               <span className="block font-medium">{g.name}</span>
               <span className="block text-sm text-muted-foreground">
@@ -126,11 +154,14 @@ export function GuestRecordPanel({
   id,
   lang,
   w,
+  onErased,
 }: {
   restaurant: string;
   id: string;
   lang: Language;
   w: Words;
+  /** Given to a Manager: they may delete the Guest at their request. */
+  onErased?: () => void;
 }) {
   const [record, setRecord] = useState<GuestRecord | null>(null);
   const [failed, setFailed] = useState(false);
@@ -198,6 +229,15 @@ export function GuestRecordPanel({
       >
         {w.editGuest}
       </Button>
+      {onErased && (
+        <EraseGuest
+          restaurant={restaurant}
+          id={id}
+          lang={lang}
+          w={w}
+          onErased={onErased}
+        />
+      )}
       <h3 className="mt-6 mb-2 font-medium">{w.history}</h3>
       <ul className="divide-y divide-border text-sm">
         {record.history.map((h) => (
@@ -325,5 +365,84 @@ function GuestForm({
         </p>
       )}
     </form>
+  );
+}
+
+/** Two steps: what deleting means, then for good. */
+function EraseGuest({
+  restaurant,
+  id,
+  lang,
+  w,
+  onErased,
+}: {
+  restaurant: string;
+  id: string;
+  lang: Language;
+  w: Words;
+  onErased: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<
+    "upcoming" | "confirm" | "error" | null
+  >(null);
+
+  const erase = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await eraseGuest(restaurant, id);
+      onErased();
+    } catch (e) {
+      setProblem(
+        e instanceof ApiError && e.code === "confirmation_required"
+          ? "confirm"
+          : e instanceof ApiError && e.code === "invalid"
+            ? "upcoming"
+            : "error",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!asking)
+    return (
+      <Button
+        variant="ghost"
+        className="mt-2 ml-2 text-destructive"
+        onClick={() => setAsking(true)}
+      >
+        {w.eraseGuest}
+      </Button>
+    );
+  return (
+    <div className="mt-4 rounded-lg border border-destructive/40 p-3 text-sm">
+      <p>{w.eraseGuestExplained}</p>
+      {problem && (
+        <p role="alert" className="mt-2 text-destructive">
+          {problem === "upcoming"
+            ? w.eraseGuestUpcoming
+            : problem === "confirm"
+              ? w.eraseGuestConfirm
+              : w.error}
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {problem === "confirm" ? (
+          <Button onClick={() => confirmIdentity(lang)}>
+            {w.confirmIdentity}
+          </Button>
+        ) : (
+          <Button variant="destructive" disabled={busy} onClick={erase}>
+            {w.eraseGuestForGood}
+          </Button>
+        )}
+        <Button variant="outline" onClick={() => setAsking(false)}>
+          {w.keepGuest}
+        </Button>
+      </div>
+    </div>
   );
 }

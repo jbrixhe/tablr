@@ -12,6 +12,10 @@ _Avoid_: Tenant, venue, client, account
 A person who books at a Restaurant. Each Restaurant has its own Guests, with their visit history and notes; nothing about a Guest is shared between Restaurants. Within a Restaurant, Bookings with the same email address or phone number belong to the same Guest; a walk-in who gives no details has no Guest.
 _Avoid_: Customer, user, diner
 
+**Anonymised Guest**:
+A Guest whose name, contact details and notes were removed, because they asked a Manager to delete them or because their last Booking is older than the Restaurant's retention period. Their past Bookings still count in the Restaurant's history, without saying who made them.
+_Avoid_: Deleted guest, archived guest
+
 **Agency**:
 The business that runs Tablr and sets up Restaurants as part of their website hosting package.
 _Avoid_: Platform owner, operator, super-admin

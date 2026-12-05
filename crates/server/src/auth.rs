@@ -228,6 +228,7 @@ fn booking_status(e: &tablr_bookings::BookingError) -> (StatusCode, &'static str
     use tablr_bookings::BookingError as E;
     match e {
         E::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+        E::NeedsConfirmation => (StatusCode::FORBIDDEN, "confirmation_required"),
         E::Invalid(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
         E::Refused(Refusal::CallTheRestaurant(_)) => {
             (StatusCode::UNPROCESSABLE_ENTITY, "call_the_restaurant")

@@ -44,3 +44,45 @@ pub async fn record(
     .await?;
     Ok(())
 }
+
+/// Records `action` done by Tablr itself (a background job) in
+/// `restaurant`, within a privileged transaction.
+pub async fn record_by_tablr(
+    tx: &mut Tx,
+    restaurant: crate::actor::RestaurantId,
+    action: &str,
+    details: Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO audit_log (id, restaurant_id, action, details) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(EntryId::new())
+    .bind(restaurant)
+    .bind(action)
+    .bind(sqlx::types::Json(details))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// How long the Audit Log keeps an entry.
+pub const KEPT_FOR_DAYS: i64 = 365;
+
+/// Deletes the entries older than [`KEPT_FOR_DAYS`]: a privileged job.
+pub async fn forget_old(db: &crate::db::Db, now: jiff::Timestamp) -> Result<u64, sqlx::Error> {
+    let mut tx = db
+        .begin_privileged(&crate::actor::Privileged::Job {
+            name: "forget old audit log entries",
+        })
+        .await?;
+    let gone = sqlx::query(
+        "DELETE FROM audit_log WHERE at < $1::timestamptz - make_interval(days => $2::int)",
+    )
+    .bind(now.to_string())
+    .bind(KEPT_FOR_DAYS as i32)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(gone)
+}
