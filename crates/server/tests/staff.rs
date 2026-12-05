@@ -407,3 +407,58 @@ async fn the_server_hosts_the_staff_app(pool: PgPool) {
     let (status, _, _) = get("/health").await;
     assert_ne!(status, StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn the_tablet_finds_a_guest_and_keeps_a_note(pool: PgPool) {
+    let t = tablet(pool).await;
+    let (status, _) = t
+        .call(
+            "POST",
+            "/bookings",
+            Some(
+                json!({ "date": t.friday, "arrival": "20:00", "party_size": 2,
+                "name": "Jan Peeters", "phone": "0476 11 22 33" }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, found) = t.call("GET", "/guests?q=0476%2011", None).await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    let id = found[0]["id"].as_str().unwrap().to_owned();
+
+    let (status, record) = t
+        .call(
+            "PATCH",
+            &format!("/guests/{id}"),
+            Some(json!({ "name": "Jan Peeters", "phone": "0476 11 22 33",
+                "note": "Préfère la terrasse" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{record}");
+    assert_eq!(record["guest"]["note"], "Préfère la terrasse");
+    assert_eq!(record["history"][0]["arrival"], "20:00");
+    assert_eq!(record["history"][0]["status"], "confirmed");
+
+    let (_, day) = t
+        .call("GET", &format!("/day?date={}", t.friday), None)
+        .await;
+    let guest = &day["bookings"][0]["guest"];
+    assert_eq!(guest["note"], "Préfère la terrasse");
+    assert_eq!(
+        (guest["visits"].clone(), guest["no_shows"].clone()),
+        (json!(0), json!(0))
+    );
+
+    let (status, refused) = t
+        .call(
+            "PATCH",
+            &format!("/guests/{id}"),
+            Some(json!({ "name": " " })),
+        )
+        .await;
+    assert_eq!(
+        (status, refused["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid"))
+    );
+}

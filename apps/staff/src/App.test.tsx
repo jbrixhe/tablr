@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Day, Me, StaffBooking } from "./api";
+import type { Day, GuestRecord, Me, StaffBooking } from "./api";
 import { App } from "./App";
 import { addDays, nowTime, today } from "./i18n";
 
@@ -26,6 +26,7 @@ function booking(b: Partial<StaffBooking>): StaffBooking {
     channel: "online",
     language: "fr",
     expires_at: null,
+    guest: null,
     ...b,
   };
 }
@@ -63,6 +64,7 @@ let pairedWith: string | null;
 let calls: string[];
 let sent: { method: string; url: string; body: unknown }[];
 let refuse: string | null;
+let records: Record<string, GuestRecord>;
 
 function reply(status: number, body?: unknown) {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -84,6 +86,7 @@ beforeEach(() => {
   calls = [];
   sent = [];
   refuse = null;
+  records = {};
   days = {};
   vi.stubGlobal(
     "fetch",
@@ -105,6 +108,25 @@ beforeEach(() => {
           : reply(401, { error: "unauthorized" });
       const day = url.match(/^\/api\/restaurants\/([^/]+)\/day\?date=(.+)$/);
       if (day) return reply(200, days[day[1]] ?? dayOf(day[1], []));
+      const search = url.match(/\/guests\?q=(.*)$/);
+      if (search) {
+        const q = decodeURIComponent(search[1]).toLowerCase();
+        return reply(
+          200,
+          Object.values(records)
+            .map((r) => r.guest)
+            .filter((g) => g.name.toLowerCase().includes(q)),
+        );
+      }
+      const guest = url.match(/\/guests\/([^/?]+)$/);
+      if (guest && method === "GET") return reply(200, records[guest[1]]);
+      if (guest && method === "PATCH") {
+        const change = JSON.parse(String(init.body));
+        sent.push({ method, url, body: change });
+        const r = records[guest[1]];
+        r.guest = { ...r.guest, ...change };
+        return reply(200, r);
+      }
       if (url.startsWith("/api/restaurants/") && method !== "GET") {
         sent.push({
           method,
@@ -198,7 +220,7 @@ describe("the Staff app", () => {
       name: "Dinner · 19:00–23:00",
     });
     expect(
-      within(dinner).getByText("8 covers · 3 bookings · 0 free tables"),
+      within(dinner).getByText("8 people · 3 bookings · 0 free tables"),
     ).toBeInTheDocument();
     const rows = within(dinner).getAllByRole("listitem");
     expect(rows.map((r) => r.getAttribute("aria-label"))).toEqual([
@@ -544,5 +566,127 @@ describe("during service", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("guest records", () => {
+  const marie: GuestRecord = {
+    guest: {
+      id: "g-marie",
+      name: "Marie Dubois",
+      email: "marie@example.be",
+      phone: "+32475123456",
+      note: "Préfère la terrasse",
+      visits: 3,
+      no_shows: 1,
+      cancellations: 0,
+      last_visit: "2026-11-20",
+    },
+    language: "fr",
+    history: [
+      {
+        id: "b1",
+        date: "2026-11-20",
+        arrival: "19:30",
+        party_size: 2,
+        status: "confirmed",
+        outcome: "arrived",
+        channel: "online",
+      },
+      {
+        id: "b2",
+        date: "2026-10-02",
+        arrival: "20:00",
+        party_size: 4,
+        status: "confirmed",
+        outcome: "no_show",
+        channel: "staff",
+      },
+    ],
+  };
+  const tablet = (bookings: StaffBooking[]) => {
+    localStorage.setItem("tablr.device", CHEZ_MARIE);
+    pairedWith = CHEZ_MARIE;
+    records = { [marie.guest.id]: structuredClone(marie) };
+    days[CHEZ_MARIE] = dayOf("Chez Marie", bookings);
+    render(<App />);
+  };
+
+  it("shows a guest's track record and note on the day and in the booking", async () => {
+    tablet([
+      booking({
+        name: "Marie D.",
+        guest: {
+          id: "g-marie",
+          name: "Marie Dubois",
+          note: "Préfère la terrasse",
+          visits: 3,
+          no_shows: 1,
+        },
+      }),
+    ]);
+    const row = await screen.findByRole("listitem", { name: "19:30 Marie D." });
+    expect(within(row).getByText("Préfère la terrasse")).toBeInTheDocument();
+    expect(within(row).getByText("1 absence")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(within(row).getByRole("button"));
+    const sheet = screen.getByRole("dialog");
+    expect(
+      within(sheet).getByText("3 visites · 1 absence · Fiche : Marie Dubois"),
+    ).toBeInTheDocument();
+    await user.click(
+      within(sheet).getByRole("button", { name: "Fiche client" }),
+    );
+    expect(
+      await within(sheet).findByText(/Dernière visite : vendredi 20 novembre/),
+    ).toBeInTheDocument();
+    expect(within(sheet).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("finds a guest and corrects their record", async () => {
+    tablet([]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Clients" }));
+    const sheet = screen.getByRole("dialog", { name: "Clients" });
+    await user.type(
+      within(sheet).getByLabelText("Nom, email ou téléphone"),
+      "zzz",
+    );
+    expect(
+      await within(sheet).findByText("Aucun client trouvé."),
+    ).toBeInTheDocument();
+    await user.clear(within(sheet).getByLabelText("Nom, email ou téléphone"));
+    await user.type(
+      within(sheet).getByLabelText("Nom, email ou téléphone"),
+      "dubois",
+    );
+    await user.click(
+      await within(sheet).findByRole("button", { name: /Marie Dubois/ }),
+    );
+    const record = await screen.findByRole("dialog", { name: "Fiche client" });
+    await user.click(
+      await within(record).findByRole("button", { name: "Modifier la fiche" }),
+    );
+    const note = within(record).getByLabelText("Note sur le client");
+    await user.clear(note);
+    await user.type(note, "Allergique aux crustacés");
+    await user.click(
+      within(record).getByRole("button", { name: "Enregistrer" }),
+    );
+    expect(
+      await within(record).findByText("Allergique aux crustacés"),
+    ).toBeInTheDocument();
+    expect(sent).toEqual([
+      {
+        method: "PATCH",
+        url: `/api/restaurants/${CHEZ_MARIE}/guests/g-marie`,
+        body: {
+          name: "Marie Dubois",
+          phone: "+32475123456",
+          email: "marie@example.be",
+          note: "Allergique aux crustacés",
+        },
+      },
+    ]);
   });
 });

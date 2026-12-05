@@ -33,6 +33,7 @@ pub mod day;
 pub mod events;
 pub mod lifecycle;
 pub mod manage;
+pub mod records;
 
 id!(
     /// A Booking.
@@ -640,7 +641,7 @@ async fn active_holds(
 
 /// The Restaurant's country from its Profile, for reading phone numbers;
 /// Belgium until one is set.
-async fn restaurant_country(tx: &mut Tx) -> Result<String, BookingError> {
+pub(crate) async fn restaurant_country(tx: &mut Tx) -> Result<String, BookingError> {
     let country: Option<String> =
         sqlx::query_scalar("SELECT country FROM restaurant_profiles WHERE country IS NOT NULL")
             .fetch_optional(&mut **tx)

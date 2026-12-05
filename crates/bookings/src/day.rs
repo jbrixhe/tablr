@@ -2,6 +2,7 @@
 //! Staff app's day view.
 
 use jiff::civil::Date;
+use tablr_guests::GuestId;
 use tablr_platform::{
     actor::Actor,
     db::{Db, Tx},
@@ -24,6 +25,20 @@ pub struct DayBooking {
     /// `online`, `ai_assistant` or `staff`.
     pub channel: String,
     pub language: String,
+    /// The Guest it belongs to, with Staff's note and how their past
+    /// Bookings went; none for a walk-in without details.
+    pub guest: Option<GuestBrief>,
+}
+
+/// What Staff want to know about a Guest at a glance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestBrief {
+    pub id: GuestId,
+    /// The Guest's name in their record, which may differ from the one given.
+    pub name: String,
+    pub note: Option<String>,
+    pub visits: i64,
+    pub no_shows: i64,
 }
 
 /// Every Booking of the Restaurant's `date` (Cancelled and Declined too), by
@@ -59,22 +74,36 @@ async fn read(
     date: Option<Date>,
     id: Option<BookingId>,
 ) -> Result<Vec<DayBooking>, BookingError> {
-    type Row = (
-        BookingId,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        String,
-        String,
-    );
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        id: BookingId,
+        name: Option<String>,
+        phone: Option<String>,
+        email: Option<String>,
+        note: Option<String>,
+        channel: String,
+        language: String,
+        guest_id: Option<GuestId>,
+        guest_name: Option<String>,
+        guest_note: Option<String>,
+        visits: i64,
+        no_shows: i64,
+    }
     // Staff see who is coming: the details given for this Booking, else
     // (Bookings from before they were kept) the Guest's (D51).
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT b.id, COALESCE(b.contact_name, g.name), COALESCE(b.contact_phone, g.phone),
-                COALESCE(b.contact_email, g.email), b.note, b.channel, b.language
+        "SELECT b.id, COALESCE(b.contact_name, g.name) AS name,
+                COALESCE(b.contact_phone, g.phone) AS phone,
+                COALESCE(b.contact_email, g.email) AS email, b.note, b.channel, b.language,
+                g.id AS guest_id, g.name AS guest_name, g.note AS guest_note,
+                COALESCE(past.visits, 0) AS visits, COALESCE(past.no_shows, 0) AS no_shows
          FROM bookings b
          LEFT JOIN guests g ON g.id = b.guest_id
+         LEFT JOIN LATERAL (
+             SELECT count(*) FILTER (WHERE p.outcome = 'arrived') AS visits,
+                    count(*) FILTER (WHERE p.outcome = 'no_show') AS no_shows
+             FROM bookings p WHERE p.guest_id = b.guest_id AND p.id <> b.id
+         ) past ON true
          WHERE ($1::date IS NULL OR b.seating_date = $1::date)
            AND ($2::uuid IS NULL OR b.id = $2)
          ORDER BY b.seating_starts, b.arrival_at, b.created_at",
@@ -84,15 +113,25 @@ async fn read(
     .fetch_all(&mut **tx)
     .await?;
     let mut day = Vec::with_capacity(rows.len());
-    for (id, name, phone, email, note, channel, language) in rows {
+    for r in rows {
         day.push(DayBooking {
-            booking: load(tx, id, false).await?,
-            name,
-            phone,
-            email,
-            note,
-            channel,
-            language,
+            booking: load(tx, r.id, false).await?,
+            name: r.name,
+            phone: r.phone,
+            email: r.email,
+            note: r.note,
+            channel: r.channel,
+            language: r.language,
+            guest: match (r.guest_id, r.guest_name) {
+                (Some(id), Some(name)) => Some(GuestBrief {
+                    id,
+                    name,
+                    note: r.guest_note,
+                    visits: r.visits,
+                    no_shows: r.no_shows,
+                }),
+                _ => None,
+            },
         });
     }
     Ok(day)
