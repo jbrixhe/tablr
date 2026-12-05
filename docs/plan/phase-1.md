@@ -155,6 +155,8 @@ React app (Vite) built with `packages/ui`, for Managers, Staff and Paired Device
 
 Done so far: the Staff API for service (6a): the day's Seatings, Tables and Bookings; phone Bookings and walk-ins; moving Tables; changing, confirming, declining and cancelling; Arrived and No-show; cancelling a Seating. A test walks every Restaurant endpoint in the OpenAPI document and checks none opens without a login or for another Restaurant.
 
+The Staff app (6b) is served at `/`: a person logs in, or a tablet is paired with a code (`tablr-server pair <restaurant> <name>` for now); a Restaurant switcher for people in several; the day view per Seating with covers, Tables, status, channel, phone and note, read again every 30 seconds.
+
 **Demo:** a full evening of service simulated on a tablet.
 
 ### M7: AI Assistants and Directory
@@ -277,3 +279,4 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D46 (M5, request reminder):** a request still unanswered an hour before Tablr declines it is recalled to the Restaurant once, if it had at least two hours in all.
 - **D47 (M5, morning summary):** sent once a day between 08:00 and 11:00 Restaurant time, listing the day's Confirmed and Pending Bookings by Seating with their notes; nothing on a day without Bookings.
 - **D48 (M6, moving Tables):** Staff may move a Booking to any free Tables that together seat the party, including for a Booking already seated; the Guest is not emailed, since where they sit is the Restaurant's business. The day view shows each Booking's Guest as the Restaurant knows them.
+- **D49 (M6, Staff app):** the Staff app speaks French and English for now (the person's language, or the tablet's); Dutch and German follow with the Guest-facing words' translations. A tablet remembers its Restaurant in the browser, and the day it shows is the tablet's own date. The Agency pairs the pilot's tablet from the command line until the Manager screens (later in M6) let a Manager do it.

@@ -29,6 +29,9 @@ pub struct Config {
     /// `TABLR_WIDGET_DIR`: the built Booking Widget; default
     /// `apps/widget/dist` when it exists.
     pub widget_dir: Option<std::path::PathBuf>,
+    /// `TABLR_STAFF_DIR`: the built Staff app, served at `/`; default
+    /// `apps/staff/dist` when it exists.
+    pub staff_dir: Option<std::path::PathBuf>,
 }
 
 /// Cloudflare Turnstile keys. The secret never shows in `Debug`.
@@ -223,6 +226,13 @@ impl Config {
                     let built = std::path::PathBuf::from("apps/widget/dist");
                     built.is_dir().then_some(built)
                 }),
+            staff_dir: lookup("TABLR_STAFF_DIR")
+                .filter(|v| !v.is_empty())
+                .map(Into::into)
+                .or_else(|| {
+                    let built = std::path::PathBuf::from("apps/staff/dist");
+                    built.is_dir().then_some(built)
+                }),
         })
     }
 }
@@ -258,6 +268,7 @@ mod tests {
                 turnstile: None,
                 mail: None,
                 widget_dir: None,
+                staff_dir: None,
             })
         );
     }

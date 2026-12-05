@@ -97,6 +97,7 @@ async fn world(pool: PgPool) -> World {
         db,
         public_url: "http://localhost:8000".into(),
         widget_dir: Some(widget_dir()),
+        staff_dir: None,
         auth: None,
         accounts: None,
         turnstile: Some(turnstile),

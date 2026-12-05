@@ -1,0 +1,137 @@
+/** The Staff API (`/api/restaurants/{restaurant}/…`), on the same origin. */
+
+export type Translated = Record<string, string>;
+
+export type Role = "manager" | "staff";
+
+export type MyRestaurant = { id: string; name: string; role: Role };
+
+export type Me = {
+  person: string;
+  name: string;
+  language: string;
+  agency: boolean;
+  restaurants: MyRestaurant[];
+};
+
+export type Status =
+  "unverified" | "pending" | "confirmed" | "cancelled" | "declined" | "expired";
+
+export type StaffBooking = {
+  id: string;
+  status: Status;
+  outcome: "arrived" | "no_show" | null;
+  date: string;
+  seating_starts: string;
+  arrival: string;
+  party_size: number;
+  area: string | null;
+  tables: string[];
+  name: string | null;
+  phone: string | null;
+  email: string | null;
+  note: string | null;
+  channel: "online" | "ai_assistant" | "staff";
+  language: string;
+  expires_at: string | null;
+};
+
+export type Day = {
+  restaurant: string;
+  date: string;
+  areas: { id: string; name: Translated }[];
+  tables: {
+    id: string;
+    area: string;
+    name: string;
+    min: number;
+    max: number;
+  }[];
+  seatings: {
+    name: Translated;
+    starts: string;
+    last_arrival: string;
+    ends: string;
+  }[];
+  bookings: StaffBooking[];
+};
+
+/** Who uses the app: a logged-in person, or this Paired Device. */
+export type Session =
+  { kind: "person"; me: Me } | { kind: "device"; restaurant: string };
+
+/** An answer the API refused, with its error code (e.g. `full`). */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function call<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const e = await response.json().catch(() => ({}));
+    throw new ApiError(
+      response.status,
+      e.error ?? "internal",
+      e.message ?? response.statusText,
+    );
+  }
+  return response.status === 204 ? (undefined as T) : response.json();
+}
+
+/** Where this device remembers the Restaurant it is paired with. */
+const DEVICE_KEY = "tablr.device";
+
+/** The logged-in person, else this Paired Device, else nobody. */
+export async function session(): Promise<Session | null> {
+  try {
+    return { kind: "person", me: await call<Me>("GET", "/api/me") };
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 401) throw e;
+  }
+  const restaurant = localStorage.getItem(DEVICE_KEY);
+  if (!restaurant) return null;
+  try {
+    await call("GET", `/api/restaurants/${restaurant}/acting`);
+    return { kind: "device", restaurant };
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 401 || e.status === 404)) {
+      localStorage.removeItem(DEVICE_KEY);
+      return null;
+    }
+    throw e;
+  }
+}
+
+/** Pairs this device with the code a Manager got. */
+export async function pair(code: string): Promise<Session> {
+  const paired = await call<{ restaurant: string; name: string }>(
+    "POST",
+    "/auth/pair",
+    { code },
+  );
+  localStorage.setItem(DEVICE_KEY, paired.restaurant);
+  return { kind: "device", restaurant: paired.restaurant };
+}
+
+export function logOut(): Promise<void> {
+  return call("POST", "/auth/logout");
+}
+
+export function day(restaurant: string, date: string): Promise<Day> {
+  return call("GET", `/api/restaurants/${restaurant}/day?date=${date}`);
+}

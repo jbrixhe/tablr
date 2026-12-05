@@ -104,9 +104,22 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("invited {email} to {restaurant}");
             return Ok(());
         }
+        Some("pair") => {
+            let [restaurant, name] = &args[..] else {
+                return Err(
+                    "usage: tablr-server pair <restaurant id or name> <device name>".into(),
+                );
+            };
+            let code = tablr_server::admin::pair_device(&db, restaurant, name).await?;
+            println!(
+                "On the tablet, open Tablr and enter {} (valid until {})",
+                code.code, code.expires_at
+            );
+            return Ok(());
+        }
         Some(other) => {
             return Err(format!(
-                "unknown command {other:?}; use serve, seed, demo, agency or invite"
+                "unknown command {other:?}; use serve, seed, demo, agency, invite or pair"
             )
             .into());
         }
@@ -167,6 +180,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             db,
             public_url: config.public_url.clone(),
             widget_dir: config.widget_dir.clone(),
+            staff_dir: config.staff_dir.clone(),
             auth,
             accounts,
             turnstile,
