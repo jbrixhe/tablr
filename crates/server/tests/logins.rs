@@ -539,7 +539,7 @@ fn session(cookie: &str) -> String {
 async fn a_manager_manages_members_over_http_after_confirming(pool: PgPool) {
     let w = world(pool).await;
     // Logged in with a Rauthy login from an hour ago: not confirmed.
-    let marie = w
+    let cookie = w
         .log_in(Identity {
             authenticated_ago: 3600,
             ..marie()
@@ -554,7 +554,7 @@ async fn a_manager_manages_members_over_http_after_confirming(pool: PgPool) {
         .send(
             "POST",
             &members,
-            Some(&session(&marie)),
+            Some(&session(&cookie)),
             Some(paul.clone()),
             &[],
         )
@@ -564,10 +564,10 @@ async fn a_manager_manages_members_over_http_after_confirming(pool: PgPool) {
 
     // Confirm at the identity server, then try again.
     w.fake.next_login(marie());
-    let start = w.call("GET", "/auth/confirm", Some(&marie)).await;
+    let start = w.call("GET", "/auth/confirm", Some(&cookie)).await;
     w.through_identity_server(&start.location.unwrap()).await;
     let invited = w
-        .send("POST", &members, Some(&session(&marie)), Some(paul), &[])
+        .send("POST", &members, Some(&session(&cookie)), Some(paul), &[])
         .await;
     assert_eq!(invited.status, StatusCode::CREATED, "{:?}", invited.body);
     assert_eq!(
@@ -577,7 +577,7 @@ async fn a_manager_manages_members_over_http_after_confirming(pool: PgPool) {
     let paul_id = invited.body["person"].as_str().unwrap().to_owned();
 
     let list = w
-        .send("GET", &members, Some(&session(&marie)), None, &[])
+        .send("GET", &members, Some(&session(&cookie)), None, &[])
         .await;
     let names: Vec<&str> = list
         .body
@@ -593,14 +593,14 @@ async fn a_manager_manages_members_over_http_after_confirming(pool: PgPool) {
         .send(
             "PATCH",
             &paul_uri,
-            Some(&session(&marie)),
+            Some(&session(&cookie)),
             Some(serde_json::json!({ "role": "manager" })),
             &[],
         )
         .await;
     assert_eq!(promoted.status, StatusCode::NO_CONTENT);
     let removed = w
-        .send("DELETE", &paul_uri, Some(&session(&marie)), None, &[])
+        .send("DELETE", &paul_uri, Some(&session(&cookie)), None, &[])
         .await;
     assert_eq!(removed.status, StatusCode::NO_CONTENT);
 
@@ -608,7 +608,7 @@ async fn a_manager_manages_members_over_http_after_confirming(pool: PgPool) {
         .send(
             "GET",
             &format!("/api/restaurants/{}/audit-log?limit=3", w.restaurant),
-            Some(&session(&marie)),
+            Some(&session(&cookie)),
             None,
             &[],
         )
