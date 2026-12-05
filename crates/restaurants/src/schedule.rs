@@ -13,7 +13,9 @@ use jiff::{
     tz::TimeZone,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::types::Json;
+use tablr_platform::audit;
 use tablr_platform::{
     actor::{Actor, Who},
     db::{Db, Tx},
@@ -213,9 +215,7 @@ pub async fn set_weekly_seatings(
     day: Weekday,
     seatings: Vec<Seating>,
 ) -> Result<(), SetupError> {
-    if !actor.is_manager() {
-        return Err(SetupError::Forbidden);
-    }
+    crate::require_sensitive(actor)?;
     let seatings = day_plan(seatings)?;
     let mut tx = db.begin(actor).await?;
     let languages = restaurant_languages(&mut tx).await?;
@@ -244,6 +244,13 @@ pub async fn set_weekly_seatings(
     // Upcoming Bookings on this weekday must keep their Seating.
     guard::seatings_still_offered(&mut tx, None, Some(i16::from(day.to_monday_one_offset())))
         .await?;
+    audit::record(
+        &mut tx,
+        actor,
+        "weekly_schedule.changed",
+        json!({ "weekday": day.to_monday_one_offset(), "seatings": seatings.len() }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -308,6 +315,13 @@ pub async fn add_exception(
         .await?;
     }
     guard::seatings_still_offered(&mut tx, Some((first, last)), None).await?;
+    audit::record(
+        &mut tx,
+        actor,
+        "schedule_exception.added",
+        json!({ "exception": id, "first": first, "last": last, "seatings": seatings.len() }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -331,6 +345,13 @@ pub async fn remove_exception(db: &Db, actor: &Actor, id: ExceptionId) -> Result
     // The Weekly Schedule applies again: Bookings made for the Exception's
     // Seatings must find them there.
     guard::seatings_still_offered(&mut tx, Some((parse(first)?, parse(last)?)), None).await?;
+    audit::record(
+        &mut tx,
+        actor,
+        "schedule_exception.removed",
+        json!({ "exception": id }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(())
 }

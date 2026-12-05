@@ -16,6 +16,7 @@ fn member_of(restaurant: RestaurantId) -> Actor {
             person: PersonId::new(),
             role: Role::Manager,
         },
+        confirmed: true,
     }
 }
 

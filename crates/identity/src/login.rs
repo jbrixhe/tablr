@@ -325,7 +325,7 @@ pub async fn log_in(
 
     // Each Restaurant the person belongs to records the login.
     for restaurant in restaurants {
-        let role = sessions::actor_in(db, &session, restaurant).await?;
+        let role = sessions::actor_in(db, &session, restaurant, now).await?;
         let mut tx = db.begin(&role).await?;
         audit::record(
             &mut tx,

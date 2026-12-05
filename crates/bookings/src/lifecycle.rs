@@ -11,6 +11,7 @@ use sqlx::types::Json;
 use tablr_guests::GuestId;
 use tablr_platform::{
     actor::{Actor, Privileged, Who},
+    audit,
     db::{Db, Tx},
 };
 use tablr_restaurants::{
@@ -62,7 +63,7 @@ pub async fn confirm(
         }
     }
     set_status(&mut tx, id, Status::Confirmed, None, now).await?;
-    finish(tx, id).await
+    finish(tx, actor, "booking.confirmed", id).await
 }
 
 /// Declines a Pending Booking and frees its Tables. Staff only.
@@ -80,7 +81,7 @@ pub async fn decline(
     }
     set_status(&mut tx, id, Status::Declined, None, now).await?;
     release(&mut tx, id).await?;
-    finish(tx, id).await
+    finish(tx, actor, "booking.declined", id).await
 }
 
 /// Cancels a Booking and frees its Tables. Staff may cancel any active
@@ -111,7 +112,7 @@ pub async fn cancel(
     }
     set_status(&mut tx, id, Status::Cancelled, None, now).await?;
     release(&mut tx, id).await?;
-    finish(tx, id).await
+    finish(tx, actor, "booking.cancelled", id).await
 }
 
 /// The Guest confirms an AI Assistant's Booking from the email: it becomes
@@ -141,7 +142,7 @@ pub async fn verify(
     } else {
         set_status(&mut tx, id, Status::Confirmed, None, now).await?;
     }
-    finish(tx, id).await
+    finish(tx, actor, "booking.verified", id).await
 }
 
 /// Records what happened on the night, or clears it (`None`). Staff only,
@@ -187,7 +188,7 @@ pub async fn record_outcome(
             .map_err(taken)?;
         }
     }
-    finish(tx, id).await
+    finish(tx, actor, "booking.outcome_recorded", id).await
 }
 
 /// Cancels every active Booking of one Seating (the Seating of `date` that
@@ -220,6 +221,13 @@ pub async fn cancel_seating(
         .bind(&ids)
         .execute(&mut *tx)
         .await?;
+    audit::record(
+        &mut tx,
+        actor,
+        "seating.cancelled",
+        serde_json::json!({ "date": date, "starts": starts, "bookings": ids.len() }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(ids)
 }
@@ -455,8 +463,29 @@ pub(crate) fn taken(e: sqlx::Error) -> BookingError {
     }
 }
 
-pub(crate) async fn finish(mut tx: Tx, id: BookingId) -> Result<Booking, BookingError> {
+/// Commits a change to Booking `id` and returns it as it now is. What the
+/// Agency does in a Restaurant goes to its Audit Log as `action`.
+pub(crate) async fn finish(
+    mut tx: Tx,
+    actor: &Actor,
+    action: &str,
+    id: BookingId,
+) -> Result<Booking, BookingError> {
+    by_agency(&mut tx, actor, action, id).await?;
     let b = load(&mut tx, id, false).await?;
     tx.commit().await?;
     Ok(b)
+}
+
+/// Records `action` on Booking `id` in the Audit Log if the Agency did it.
+pub(crate) async fn by_agency(
+    tx: &mut Tx,
+    actor: &Actor,
+    action: &str,
+    id: BookingId,
+) -> Result<(), BookingError> {
+    if matches!(actor.who, Who::Agency { .. }) {
+        audit::record(tx, actor, action, serde_json::json!({ "booking": id })).await?;
+    }
+    Ok(())
 }

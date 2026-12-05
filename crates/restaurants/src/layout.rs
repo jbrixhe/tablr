@@ -1,7 +1,9 @@
 //! A Restaurant and its layout: Areas, Tables and Table Combinations.
 
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::types::Json;
+use tablr_platform::audit;
 use tablr_platform::{
     actor::{Actor, Privileged, RestaurantId},
     db::{Db, Tx},
@@ -166,6 +168,13 @@ pub async fn add_area(db: &Db, actor: &Actor, name: Translated) -> Result<Area, 
     .bind(Json(&area.name))
     .execute(&mut *tx)
     .await?;
+    audit::record(
+        &mut tx,
+        actor,
+        "area.added",
+        json!({ "area": area.id, "name": area.name }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(area)
 }
@@ -202,6 +211,7 @@ pub async fn add_table(
     .execute(&mut *tx)
     .await
     .map_err(|e| name_taken(e, &table.name))?;
+    audit::record(&mut tx, actor, "table.added", json!({ "table": table.id, "name": table.name, "party_sizes": [table.party_sizes.min, table.party_sizes.max] })).await?;
     tx.commit().await?;
     Ok(table)
 }
@@ -277,6 +287,7 @@ pub async fn add_combination(
     .bind(&combination.tables)
     .execute(&mut *tx)
     .await?;
+    audit::record(&mut tx, actor, "combination.added", json!({ "combination": combination.id, "name": combination.name, "tables": combination.tables })).await?;
     tx.commit().await?;
     Ok(combination)
 }
@@ -367,6 +378,7 @@ pub async fn remove_table(db: &Db, actor: &Actor, id: TableId) -> Result<(), Set
     .execute(&mut *tx)
     .await?;
     guard::tables_still_fit(&mut tx).await?;
+    audit::record(&mut tx, actor, "table.removed", json!({ "table": id })).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -395,6 +407,13 @@ pub async fn set_table_party_sizes(
         return Err(SetupError::NotFound("Table"));
     }
     guard::tables_still_fit(&mut tx).await?;
+    audit::record(
+        &mut tx,
+        actor,
+        "table.party_sizes_changed",
+        json!({ "table": id, "party_sizes": [party_sizes.min, party_sizes.max] }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -419,16 +438,19 @@ pub async fn remove_combination(
         return Err(SetupError::NotFound("Table Combination"));
     }
     guard::tables_still_fit(&mut tx).await?;
+    audit::record(
+        &mut tx,
+        actor,
+        "combination.removed",
+        json!({ "combination": id }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(())
 }
 
 fn require_manager(actor: &Actor) -> Result<(), SetupError> {
-    if actor.is_manager() {
-        Ok(())
-    } else {
-        Err(SetupError::Forbidden)
-    }
+    crate::require_sensitive(actor)
 }
 
 fn non_empty(what: &str, value: &str) -> Result<String, SetupError> {

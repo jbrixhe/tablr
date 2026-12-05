@@ -56,6 +56,7 @@ impl Setup {
             who: Who::Agency {
                 person: self.agency,
             },
+            confirmed: true,
         }
     }
 }
@@ -64,6 +65,7 @@ fn member(restaurant: RestaurantId, person: PersonId, role: Role) -> Actor {
     Actor {
         restaurant,
         who: Who::Member { person, role },
+        confirmed: true,
     }
 }
 
@@ -367,4 +369,37 @@ async fn tablr_cannot_rewrite_the_audit_log_or_people(pool: PgPool) {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("inside a Restaurant"), "{err}");
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn managing_members_needs_a_recent_confirmation(pool: PgPool) {
+    let s = setup(pool).await;
+    let r = s.restaurant("Chez Marie").await;
+    let marie = invite(
+        &s.db,
+        &s.agency_in(r),
+        invitation("marie@x.be", "Marie", Role::Manager),
+    )
+    .await
+    .unwrap();
+    let unconfirmed = Actor {
+        confirmed: false,
+        ..member(r, marie, Role::Manager)
+    };
+    assert!(matches!(
+        invite(
+            &s.db,
+            &unconfirmed,
+            invitation("paul@x.be", "Paul", Role::Staff)
+        )
+        .await,
+        Err(IdentityError::NeedsConfirmation)
+    ));
+    assert!(matches!(
+        remove(&s.db, &unconfirmed, marie).await,
+        Err(IdentityError::NeedsConfirmation)
+    ));
+    // Reading needs no confirmation.
+    assert_eq!(members(&s.db, &unconfirmed).await.unwrap().len(), 1);
+    audit_log(&s.db, &unconfirmed, None, 10).await.unwrap();
 }

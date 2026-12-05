@@ -63,6 +63,7 @@ async fn world(pool: PgPool) -> World {
         &Actor {
             restaurant,
             who: Who::Agency { person: agency },
+            confirmed: true,
         },
         Invitation {
             email: "marie@chezmarie.be".into(),
@@ -201,6 +202,7 @@ async fn an_invited_manager_logs_in_and_sees_their_restaurant(pool: PgPool) {
     let agency = Actor {
         restaurant: w.restaurant,
         who: Who::Agency { person: w.agency },
+        confirmed: true,
     };
     let log = audit_log(&w.db, &agency, None, 10).await.unwrap();
     assert_eq!(log[0].action, "session.logged_in");
@@ -314,6 +316,7 @@ async fn a_sensitive_action_confirmation_asks_rauthy_again(pool: PgPool) {
         &Actor {
             restaurant: w.restaurant,
             who: Who::Agency { person: w.agency },
+            confirmed: true,
         },
         Invitation {
             email: "paul@chezmarie.be".into(),

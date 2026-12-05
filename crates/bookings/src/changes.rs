@@ -153,7 +153,7 @@ pub async fn change_booking(
     hold(&mut tx, id, &tables, &place.seating)
         .await
         .map_err(lifecycle::taken)?;
-    finish(tx, id).await
+    finish(tx, actor, "booking.changed", id).await
 }
 
 /// The Booking's current Tables, if it stays in the Seating starting at

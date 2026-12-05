@@ -28,6 +28,7 @@ pub async fn run(db: &Db) -> Result<(), Box<dyn std::error::Error>> {
     let public = Actor {
         restaurant: id,
         who: Who::Public,
+        confirmed: false,
     };
     let staff = Actor {
         restaurant: id,
@@ -35,6 +36,7 @@ pub async fn run(db: &Db) -> Result<(), Box<dyn std::error::Error>> {
             person: PersonId(uuid::Uuid::nil()),
             role: Role::Staff,
         },
+        confirmed: true,
     };
     let now = Timestamp::now();
     let brussels = TimeZone::get("Europe/Brussels")?;

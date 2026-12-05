@@ -46,6 +46,9 @@ pub enum Who {
 pub struct Actor {
     pub restaurant: RestaurantId,
     pub who: Who,
+    /// Whether they confirmed who they are recently enough for a Sensitive
+    /// Action (ADR 0006). Tablr's own tools (seed, demo) are.
+    pub confirmed: bool,
 }
 
 impl Actor {
@@ -59,6 +62,12 @@ impl Actor {
                 ..
             } | Who::Agency { .. }
         )
+    }
+
+    /// Whether this Actor may make a Sensitive Action now: a Manager (or the
+    /// Agency) who confirmed who they are recently.
+    pub fn may_make_sensitive_change(&self) -> bool {
+        self.is_manager() && self.confirmed
     }
 
     /// Whether this Actor has Staff rights: anyone but the public.

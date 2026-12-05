@@ -69,6 +69,7 @@ pub async fn seed(db: &Db) -> Result<Seeded, SetupError> {
             person: PersonId(uuid::Uuid::nil()),
             role: Role::Manager,
         },
+        confirmed: true,
     };
 
     let salle = add_area(
@@ -254,6 +255,7 @@ mod tests {
                 person: PersonId::new(),
                 role: Role::Staff,
             },
+            confirmed: true,
         };
         let layout = layout(&db, &staff).await.unwrap();
         assert_eq!(
