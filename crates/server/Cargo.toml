@@ -11,6 +11,7 @@ jiff.workspace = true
 serde.workspace = true
 sqlx.workspace = true
 tablr-bookings.workspace = true
+tablr-guests.workspace = true
 tablr-platform.workspace = true
 tablr-restaurants.workspace = true
 thiserror.workspace = true

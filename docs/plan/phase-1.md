@@ -73,7 +73,7 @@ Close the open questions and lay the groundwork everything else relies on.
 
 **Demo:** `https://api.<domain>/health` answers through the Tunnel; CI is green; the spike verdict is written into ADR 0006.
 
-### M1: Restaurant setup
+### M1: Restaurant setup ✅
 
 Everything a Restaurant needs to be bookable, as module code that takes an Actor, isolated per Restaurant and tested, plus a seed command; its HTTP endpoints arrive in M3 behind real logins, and the staff app UI in M6.
 
@@ -85,7 +85,7 @@ Everything a Restaurant needs to be bookable, as module code that takes an Actor
 
 **Demo:** a seeded pilot-like Restaurant whose Seatings for any date (Weekly Schedule plus Exceptions) are returned correctly, including across a daylight-saving change.
 
-### M2: Booking engine
+### M2: Booking engine ✅
 
 The heart of Tablr. Built and tested without any UI.
 
@@ -105,7 +105,7 @@ The heart of Tablr. Built and tested without any UI.
 - **Setup changes:** changes that would affect existing Bookings are refused with the list of affected Bookings; bulk cancel of one Seating with a single message.
 - **Tests:** property tests of the engine; a concurrency test firing many simultaneous Bookings at the last Table that must produce exactly one success.
 
-**Demo:** a script books, changes and cancels against the seeded Restaurant; the concurrency test passes in CI.
+**Demo:** a script books, changes and cancels against the seeded Restaurant; the concurrency test passes in CI. Run it with `just seed && just demo`.
 
 ### M3: Identity and access
 

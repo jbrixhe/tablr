@@ -29,6 +29,10 @@ run:
 seed:
     cargo run -p tablr-server -- seed
 
+# Book, change and cancel against the demo Restaurant (the M2 demo)
+demo:
+    cargo run -q -p tablr-server -- demo
+
 # Format every file (Rust, Nix, TOML, JS/TS, Markdown, YAML)
 fmt:
     treefmt
