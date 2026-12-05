@@ -54,6 +54,8 @@ struct DayQuery {
 
 #[derive(Serialize, ToSchema)]
 struct Day {
+    /// The Restaurant's name.
+    restaurant: String,
     date: String,
     areas: Vec<AreaView>,
     tables: Vec<TableView>,
@@ -184,7 +186,11 @@ async fn day(
     let bookings = bookings_on(&state.db, &actor, date).await?;
     let l = layout(&state.db, &actor).await?;
     let seatings = seatings_on(&state.db, &actor, date).await?;
+    let name = tablr_restaurants::layout::restaurant(&state.db, &actor)
+        .await?
+        .name;
     Ok(Json(Day {
+        restaurant: name,
         date: date.to_string(),
         areas: l
             .areas

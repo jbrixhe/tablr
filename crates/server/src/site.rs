@@ -18,9 +18,10 @@ use tablr_platform::actor::{Actor, RestaurantId, Who};
 use tablr_restaurants::{
     SetupError, layout::restaurant, profile::profile, schedule::weekly_schedule, schema_org,
 };
+use tower::ServiceExt;
 use tower_http::{
     cors::{AllowOrigin, CorsLayer},
-    services::ServeDir,
+    services::{ServeDir, ServeFile},
     set_header::SetResponseHeaderLayer,
 };
 use utoipa::IntoParams;
@@ -46,7 +47,36 @@ pub fn router(state: &AppState) -> Router<AppState> {
             ));
         router = router.nest("/widget", widget);
     }
+    if let Some(dir) = &state.staff_dir {
+        // Any other path is the Staff app's own (e.g. /day/2027-01-15):
+        // its index.html, which then shows the right screen. Its scripts and
+        // styles carry a hash in their names; the page itself is checked
+        // again each time, so a new version shows at the next load.
+        let files = ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")));
+        router = router.fallback(move |request: axum::extract::Request| {
+            let files = files.clone();
+            async move {
+                let path = request.uri().path();
+                if path.starts_with("/api/") || path.starts_with("/auth/") {
+                    return not_found();
+                }
+                let mut response = files.oneshot(request).await.into_response();
+                response
+                    .headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+                response
+            }
+        });
+    }
     router
+}
+
+fn not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({ "error": "not_found", "message": "no such page" })),
+    )
+        .into_response()
 }
 
 pub fn api_routes() -> OpenApiRouter<AppState> {

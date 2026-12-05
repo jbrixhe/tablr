@@ -96,6 +96,7 @@ async fn tablet(pool: PgPool) -> Tablet {
         db,
         public_url: "http://localhost:8000".into(),
         widget_dir: None,
+        staff_dir: None,
         auth: None,
         accounts: None,
         turnstile: None,
@@ -349,4 +350,60 @@ async fn every_restaurant_endpoint_is_closed_to_strangers(pool: PgPool) {
         }
     }
     assert!(checked >= 15, "only {checked} endpoints checked");
+}
+
+/// The Staff app at `/`: its files, its index.html for its own paths, and
+/// never for the API's.
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn the_server_hosts_the_staff_app(pool: PgPool) {
+    let dir = std::env::temp_dir().join(format!("tablr-staff-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("index.html"), "<!doctype html><div id=root></div>").unwrap();
+    std::fs::write(dir.join("assets/index-abc.js"), "console.log(1)").unwrap();
+    let app = app(AppState {
+        db: Db::from_pool(pool),
+        public_url: "http://localhost:8000".into(),
+        widget_dir: None,
+        staff_dir: Some(dir),
+        auth: None,
+        accounts: None,
+        turnstile: None,
+    });
+    let get = |uri: &'static str| {
+        let app = app.clone();
+        async move {
+            let r = app
+                .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = r.status();
+            let kind = r.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .to_owned();
+            let body = r.into_body().collect().await.unwrap().to_bytes();
+            (status, kind, String::from_utf8(body.to_vec()).unwrap())
+        }
+    };
+    let (status, kind, body) = get("/").await;
+    assert_eq!(
+        (status, kind.starts_with("text/html")),
+        (StatusCode::OK, true)
+    );
+    assert!(body.contains("id=root"));
+    let (status, _, body) = get("/day?date=2027-01-15").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("id=root"));
+    let (status, kind, _) = get("/assets/index-abc.js").await;
+    assert_eq!(
+        (status, kind.contains("javascript")),
+        (StatusCode::OK, true)
+    );
+    let (status, kind, _) = get("/api/no-such-thing").await;
+    assert_eq!(
+        (status, kind.as_str()),
+        (StatusCode::NOT_FOUND, "application/json")
+    );
+    let (status, _, _) = get("/health").await;
+    assert_ne!(status, StatusCode::NOT_FOUND);
 }

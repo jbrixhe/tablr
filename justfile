@@ -32,13 +32,19 @@ run:
     # Emails go to Mailcrab (http://localhost:1080), which `just auth` starts.
     export TABLR_SMTP_URL="${TABLR_SMTP_URL:-smtp://localhost:1025}"
     export TABLR_MAIL_FROM="${TABLR_MAIL_FROM:-reservations@tablr.test}"
-    # The server hosts the Booking Widget (/widget/, /book/…): build it fresh.
+    # The server hosts the Booking Widget (/widget/, /book/…) and the Staff
+    # app (/): build them fresh.
     (cd apps/widget && pnpm -s build > /dev/null)
+    (cd apps/staff && pnpm -s build > /dev/null)
     cargo run -p tablr-server
 
 # The Booking Widget's development page (http://localhost:5173), against `just run`
 widget:
     cd apps/widget && pnpm dev
+
+# The Staff app with hot reload (http://localhost:5173), against `just run`
+staff:
+    cd apps/staff && pnpm dev
 
 # A Restaurant's Astro website with the widget (http://localhost:4321), against `just run`
 demo-site:

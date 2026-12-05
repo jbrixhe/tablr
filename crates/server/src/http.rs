@@ -32,6 +32,8 @@ pub struct AppState {
     pub public_url: String,
     /// The built Booking Widget (`apps/widget/dist`), served at `/widget/`.
     pub widget_dir: Option<std::path::PathBuf>,
+    /// The built Staff app, served at `/`.
+    pub staff_dir: Option<std::path::PathBuf>,
     /// `None` when logins are not configured.
     pub auth: Option<crate::auth::Auth>,
     /// `None` when Tablr cannot create Rauthy accounts (invitations then
@@ -191,6 +193,7 @@ mod tests {
             db: Db::from_pool(db),
             public_url: "http://localhost:8000".into(),
             widget_dir: None,
+            staff_dir: None,
             auth: None,
             accounts: None,
             turnstile: None,
@@ -222,6 +225,7 @@ mod tests {
                     db: Db::from_pool(pool),
                     public_url: "http://localhost:8000".into(),
                     widget_dir: None,
+                    staff_dir: None,
                     auth: None,
                     accounts: None,
                     turnstile: None,

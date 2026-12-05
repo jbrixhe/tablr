@@ -1,6 +1,7 @@
 //! Command-line tools for the Agency before its own pages exist (M6):
 //! `tablr-server agency <email> <name>` and
-//! `tablr-server invite <restaurant id or name> <email> <name> <manager|staff> [language]`.
+//! `tablr-server invite <restaurant id or name> <email> <name> <manager|staff> [language]`
+//! and `tablr-server pair <restaurant id or name> <device name>`.
 
 use tablr_identity::{
     accounts::{Account, RauthyAccounts},
@@ -53,8 +54,36 @@ pub async fn invite_member(
     restaurant: &str,
     invitation: Invitation,
 ) -> Result<PersonId, Error> {
+    let actor = agency_in(db, restaurant).await?;
+    let email = invitation.email.trim().to_lowercase();
+    let (name, language) = (invitation.name.clone(), invitation.language.clone());
+    let person = invite(db, &actor, invitation).await?;
+    if let Some(accounts) = accounts {
+        let account = accounts
+            .ensure(db, person, &email, &name, &language)
+            .await?;
+        println!("{}", describe(account));
+    } else {
+        println!("TABLR_RAUTHY_URL is not set: create the login at Rauthy yourself");
+    }
+    Ok(person)
+}
+
+/// Starts pairing a Restaurant's tablet on the Agency's behalf: the code to
+/// enter on it, valid for a few minutes.
+pub async fn pair_device(
+    db: &Db,
+    restaurant: &str,
+    name: &str,
+) -> Result<tablr_identity::devices::PairingCode, Error> {
+    let actor = agency_in(db, restaurant).await?;
+    Ok(tablr_identity::devices::start_pairing(db, &actor, name, jiff::Timestamp::now()).await?)
+}
+
+/// The Agency at the keyboard, in `restaurant` (its id or name).
+async fn agency_in(db: &Db, restaurant: &str) -> Result<Actor, Error> {
     let job = Privileged::Job {
-        name: "invite from the command line",
+        name: "Agency at the command line",
     };
     let mut tx = db.begin_privileged(&job).await?;
     let found: Option<RestaurantId> = sqlx::query_scalar(
@@ -70,24 +99,12 @@ pub async fn invite_member(
     tx.commit().await?;
     let restaurant = found.ok_or_else(|| format!("no Restaurant {restaurant:?}"))?;
     let agency = agency.ok_or("add an Agency person first: tablr-server agency <email> <name>")?;
-    // The Agency at the keyboard, trusted like the seed: confirmed.
-    let actor = Actor {
+    // Trusted like the seed: confirmed.
+    Ok(Actor {
         restaurant,
         who: Who::Agency { person: agency },
         confirmed: true,
-    };
-    let email = invitation.email.trim().to_lowercase();
-    let (name, language) = (invitation.name.clone(), invitation.language.clone());
-    let person = invite(db, &actor, invitation).await?;
-    if let Some(accounts) = accounts {
-        let account = accounts
-            .ensure(db, person, &email, &name, &language)
-            .await?;
-        println!("{}", describe(account));
-    } else {
-        println!("TABLR_RAUTHY_URL is not set: create the login at Rauthy yourself");
-    }
-    Ok(person)
+    })
 }
 
 pub fn role(s: &str) -> Result<Role, Error> {
