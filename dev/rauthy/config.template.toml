@@ -1,0 +1,67 @@
+# Rauthy for local development only. dev/rauthy/setup.sh fills in the
+# @SECRETS@ with fresh random values into dev/rauthy/local/config.toml.
+
+[bootstrap]
+admin_email = "agency@tablr.test"
+password_plain = "@ADMIN_PASSWORD@"
+bootstrap_dir = "bootstrap"
+reconcile = true
+
+[cluster]
+node_id = 1
+nodes = ["1 localhost:8100 localhost:8200"]
+secret_raft = "@RAFT_SECRET@"
+secret_api = "@CLUSTER_API_SECRET@"
+
+[database]
+hiqlite = false
+pg_host = "postgres"
+pg_port = 5432
+pg_user = "rauthy"
+pg_password = "@PG_PASSWORD@"
+pg_db_name = "rauthy"
+pg_tls = "disable"
+
+[email]
+rauthy_admin_email = "agency@tablr.test"
+sub_prefix = "Tablr"
+smtp_url = "mailcrab"
+smtp_port = 1025
+smtp_tls_mode = "danger-insecure"
+smtp_from = "Tablr <noreply@tablr.test>"
+
+[email.tz_fmt]
+tz_fallback = "Europe/Brussels"
+
+[encryption]
+keys = ["dev1/@ENCRYPTION_KEY@"]
+key_active = "dev1"
+
+[events]
+email = "agency@tablr.test"
+
+[i18n]
+filter_lang_common = ["fr", "nl", "en", "de"]
+filter_lang_admin = ["en", "fr"]
+
+[mfa]
+admin_force_mfa = true
+admin_passkey_only = true
+
+[access]
+cookie_mode = "danger-insecure"
+password_reset_link_always = true
+
+[server]
+scheme = "http"
+port_http = 8080
+pub_url = "localhost:8080"
+http_workers = 1
+
+[user_registration]
+enable = false
+
+[webauthn]
+rp_id = "localhost"
+rp_origin = "http://localhost:8080"
+rp_name = "Tablr"

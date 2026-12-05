@@ -20,6 +20,7 @@ thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
 tablr-restaurants.workspace = true
 tokio.workspace = true
 

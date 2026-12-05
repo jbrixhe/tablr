@@ -1,0 +1,35 @@
+# Rauthy for local development: login pages on http://localhost:8080/auth/v1/,
+# captured emails on http://localhost:1080. Start with `just auth`; secrets
+# are generated into dev/rauthy/local/ (git-ignored) on first start.
+name: tablr-rauthy
+services:
+  postgres:
+    image: postgres:18
+    env_file: local/postgres.env
+    volumes:
+      - pg:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rauthy"]
+      interval: 2s
+      retries: 20
+
+  mailcrab:
+    image: marlonb/mailcrab:latest
+    ports:
+      - "127.0.0.1:1080:1080"
+
+  rauthy:
+    image: ghcr.io/sebadob/rauthy:0.38.0
+    volumes:
+      - ./local/config.toml:/app/config.toml:ro
+      - ./local/bootstrap:/app/bootstrap:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailcrab:
+        condition: service_started
+
+volumes:
+  pg:
