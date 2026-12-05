@@ -133,7 +133,7 @@ Waiting for hosting: rate limiting at the Cloudflare edge, real Turnstile keys, 
 
 ### M5: Notifications
 
-Done so far (5a): the outbox, sending by SMTP with retries, and the Guest's first email (confirmation, "please confirm" for AI Assistant Bookings, request received), viewable in Mailcrab with `just auth && just run`.
+Done so far: the outbox and sending by SMTP with retries (5a), and every Guest email: confirmation, "please confirm", request received, accepted, declined, changed, cancelled, lapsed and the reminder (5a, 5b). See them in Mailcrab with `just auth && just run`.
 
 - Transactional outbox: emails are queued in the Booking's transaction and sent after commit.
 - Brevo integration; each Restaurant's domain verified once, its DNS records added through the Cloudflare API; replies go to the Restaurant's own inbox.
@@ -267,3 +267,5 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D40 (M5, Staff Bookings):** a Booking Staff make with the Guest's email address gets the same confirmation and Manage Link as an online one. A Booking recorded once its arrival time has passed (a walk-in) emails nobody.
 - **D41 (M5, recipient):** emails about a Booking go to the name and address given for that Booking, even when its phone number ties it to a Guest known by another address.
 - **D42 (M5, failures):** an email the mail server refuses is tried again after 1, 5 and 15 minutes, 1 hour and 4 hours, then given up. Once sent or given up, an email's text (which holds the Manage Link) is deleted; who it went to and when stays.
+- **D43 (M5, receipts):** Guests also get an email when they change or cancel a Booking themselves, not only when the Restaurant does: a written record of what they did. A Booking that is over (declined, cancelled, lapsed) offers to book another date instead of the Manage Link.
+- **D44 (M5, reminders):** a Confirmed Booking is reminded 24 hours ahead, once for its arrival time (again if it moves). A Booking made within 36 hours of arriving gets no reminder: its confirmation is recent enough.

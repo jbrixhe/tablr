@@ -8,10 +8,14 @@
 //!    server fails, and clears an email's content once it is sent.
 
 use jiff::{SignedDuration, Timestamp};
-use tablr_bookings::{BookingError, BookingId, Status, events::Event, lifecycle};
+use tablr_bookings::{
+    BookingError, BookingId, Status,
+    events::{By, Event},
+    lifecycle,
+};
 use tablr_platform::{
     actor::{Actor, Privileged, RestaurantId, Who},
-    db::Db,
+    db::{Db, Tx},
     id,
 };
 use tablr_restaurants::{SetupError, layout::restaurant, profile::profile};
@@ -25,6 +29,11 @@ id!(
     /// A queued email.
     EmailId
 );
+
+/// Guests are reminded this long before they arrive…
+const REMIND_BEFORE: SignedDuration = SignedDuration::from_hours(24);
+/// …unless they booked this close to arriving: the confirmation is fresh (D44).
+const NO_REMINDER_WITHIN: SignedDuration = SignedDuration::from_hours(36);
 
 /// Events handled, and emails sent, per round at most.
 const BATCH: i64 = 50;
@@ -54,16 +63,17 @@ pub struct Settings {
     pub public_url: String,
 }
 
-/// Turns new Booking events into queued emails. Returns how many emails it
-/// queued.
+/// Turns new Booking events into queued emails, and queues the reminders
+/// that are due. Returns how many emails it queued.
 pub async fn prepare_due(
     db: &Db,
     settings: &Settings,
     now: Timestamp,
 ) -> Result<usize, NotifyError> {
     let mut tx = db.begin_privileged(&Privileged::Outbox).await?;
-    let events: Vec<(uuid::Uuid, RestaurantId, BookingId, String, String)> = sqlx::query_as(
-        "SELECT id, restaurant_id, booking_id, kind, status FROM booking_events
+    type EventRow = (uuid::Uuid, RestaurantId, BookingId, String, String, String);
+    let events: Vec<EventRow> = sqlx::query_as(
+        "SELECT id, restaurant_id, booking_id, kind, by, status FROM booking_events
          WHERE handled_at IS NULL
          ORDER BY created_at
          LIMIT $1
@@ -74,32 +84,16 @@ pub async fn prepare_due(
     .await?;
 
     let mut queued = 0;
-    for (event_id, restaurant_id, booking_id, kind, status) in events {
-        let email = Event::parse(&kind)
-            .zip(Status::parse(&status))
-            .and_then(|(event, status)| GuestEmail::after(event, status));
+    for (event_id, restaurant_id, booking_id, kind, by, status) in events {
+        let email = match (Event::parse(&kind), By::parse(&by), Status::parse(&status)) {
+            (Some(event), Some(by), Some(status)) => GuestEmail::after(event, by, status),
+            _ => None,
+        };
         if let Some(email) = email
             && let Some(e) =
                 guest_email(db, settings, restaurant_id, booking_id, email, now).await?
         {
-            sqlx::query(
-                "INSERT INTO emails (id, restaurant_id, booking_id, kind, to_address, to_name,
-                    from_name, reply_to, subject, html, body)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-            )
-            .bind(EmailId::new())
-            .bind(restaurant_id)
-            .bind(booking_id)
-            .bind(email.kind())
-            .bind(&e.to_address)
-            .bind(&e.to_name)
-            .bind(&e.from_name)
-            .bind(&e.reply_to)
-            .bind(&e.subject)
-            .bind(&e.html)
-            .bind(&e.text)
-            .execute(&mut *tx)
-            .await?;
+            queue(&mut tx, restaurant_id, booking_id, email, &e, now).await?;
             queued += 1;
         }
         sqlx::query("UPDATE booking_events SET handled_at = $2::timestamptz WHERE id = $1")
@@ -108,8 +102,68 @@ pub async fn prepare_due(
             .execute(&mut *tx)
             .await?;
     }
+
+    // Confirmed Bookings a day ahead, reminded once for their arrival time:
+    // again only if moved after the reminder.
+    let due: Vec<(RestaurantId, BookingId)> = sqlx::query_as(
+        "SELECT b.restaurant_id, b.id
+         FROM bookings b
+         JOIN manage_links l ON l.booking_id = b.id
+         WHERE b.status = 'confirmed' AND b.outcome IS NULL AND l.email IS NOT NULL
+           AND b.arrival_at > $1::timestamptz
+           AND b.arrival_at <= $1::timestamptz + $2::interval
+           AND b.created_at <= b.arrival_at - $3::interval
+           AND NOT EXISTS (SELECT 1 FROM emails e
+                           WHERE e.booking_id = b.id AND e.kind = 'guest.reminder'
+                             AND e.created_at >= b.arrival_at - $2::interval)
+         ORDER BY b.arrival_at
+         LIMIT $4",
+    )
+    .bind(now.to_string())
+    .bind(format!("{} seconds", REMIND_BEFORE.as_secs()))
+    .bind(format!("{} seconds", NO_REMINDER_WITHIN.as_secs()))
+    .bind(BATCH)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (restaurant_id, booking_id) in due {
+        let email = GuestEmail::Reminder;
+        if let Some(e) = guest_email(db, settings, restaurant_id, booking_id, email, now).await? {
+            queue(&mut tx, restaurant_id, booking_id, email, &e, now).await?;
+            queued += 1;
+        }
+    }
     tx.commit().await?;
     Ok(queued)
+}
+
+async fn queue(
+    tx: &mut Tx,
+    restaurant_id: RestaurantId,
+    booking_id: BookingId,
+    email: GuestEmail,
+    e: &Email,
+    now: Timestamp,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO emails (id, restaurant_id, booking_id, kind, to_address, to_name,
+            from_name, reply_to, subject, html, body, created_at, next_attempt_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz, $12::timestamptz)",
+    )
+    .bind(EmailId::new())
+    .bind(restaurant_id)
+    .bind(booking_id)
+    .bind(email.kind())
+    .bind(&e.to_address)
+    .bind(&e.to_name)
+    .bind(&e.from_name)
+    .bind(&e.reply_to)
+    .bind(&e.subject)
+    .bind(&e.html)
+    .bind(&e.text)
+    .bind(now.to_string())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// The email to the Guest, unless there is nobody to write to: no email
@@ -152,10 +206,11 @@ async fn guest_email(
     }
     let restaurant = restaurant(db, &reader).await?;
     let profile = profile(db, &reader).await?;
-    let manage_link = format!(
-        "{}/book/{restaurant_id}?lang={language}#manage={token}",
+    let booking_link = format!(
+        "{}/book/{restaurant_id}?lang={language}",
         settings.public_url.trim_end_matches('/')
     );
+    let manage_link = format!("{booking_link}#manage={token}");
     let about = About {
         restaurant: &restaurant,
         profile: &profile,
@@ -163,6 +218,7 @@ async fn guest_email(
         guest_name: &name,
         language: &language,
         manage_link: &manage_link,
+        booking_link: &booking_link,
     };
     let (subject, content) = render(email, &about);
     Ok(Some(Email {
