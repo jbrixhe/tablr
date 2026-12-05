@@ -2,6 +2,7 @@
 //! Paired Devices, Sensitive Action re-confirmation and the Audit Log.
 
 pub mod audit;
+pub mod devices;
 pub mod login;
 pub mod memberships;
 pub mod sessions;

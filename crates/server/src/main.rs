@@ -101,14 +101,19 @@ async fn end_overdue_bookings(db: Db) {
     }
 }
 
-/// Every hour, deletes expired sessions and abandoned logins.
+/// Every hour, deletes expired sessions, abandoned logins and unused
+/// pairing codes.
 async fn purge_expired_sessions(db: Db) {
     let mut every_hour = tokio::time::interval(Duration::from_secs(3600));
     every_hour.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         every_hour.tick().await;
-        if let Err(error) = sessions::purge_expired(&db, jiff::Timestamp::now()).await {
+        let now = jiff::Timestamp::now();
+        if let Err(error) = sessions::purge_expired(&db, now).await {
             tracing::error!(%error, "could not purge expired sessions");
+        }
+        if let Err(error) = tablr_identity::devices::purge_expired_pairings(&db, now).await {
+            tracing::error!(%error, "could not purge expired pairing codes");
         }
     }
 }

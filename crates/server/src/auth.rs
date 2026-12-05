@@ -6,25 +6,31 @@
 
 use axum::{
     Json,
-    extract::{FromRequestParts, Query, State},
+    extract::{FromRequestParts, Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Redirect, Response},
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use tablr_identity::devices;
 use tablr_identity::{
     IdentityError,
     login::{Finished, LoginError, Oidc, Purpose},
     memberships::{me, memberships_of},
     sessions::{self, AGENCY_LIFETIME, MEMBER_IDLE, Session, Token},
 };
-use tablr_platform::actor::{PersonId, RestaurantId, Role};
+use tablr_platform::actor::{Actor, PersonId, RestaurantId, Role, Who};
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::http::AppState;
 
 pub const COOKIE: &str = "tablr_session";
+/// A Paired Device's own cookie, kept apart from people's sessions.
+pub const DEVICE_COOKIE: &str = "tablr_device";
+/// The longest a browser keeps a cookie (Chrome caps at 400 days); the
+/// device stays paired server-side until revoked or unused for 90 days.
+const DEVICE_COOKIE_DAYS: i64 = 400;
 
 /// Logins, when configured.
 #[derive(Clone)]
@@ -41,6 +47,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(callback))
         .routes(routes!(logout))
         .routes(routes!(current_person))
+        .routes(routes!(pair))
+        .routes(routes!(whoami))
 }
 
 /// A request from a logged-in person.
@@ -58,22 +66,74 @@ impl FromRequestParts<AppState> for Authenticated {
     }
 }
 
+/// Who acts in the Restaurant named by the path's `{restaurant}`: a logged-in
+/// person through their Membership (or the Agency), or a Paired Device of
+/// that Restaurant. Anyone else gets 404, as for a Restaurant that does not
+/// exist.
+pub struct InRestaurant(pub Actor);
+
+#[derive(Deserialize)]
+struct RestaurantPath {
+    restaurant: RestaurantId,
+}
+
+impl FromRequestParts<AppState> for InRestaurant {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let Path(RestaurantPath { restaurant }) =
+            Path::<RestaurantPath>::from_request_parts(parts, state)
+                .await
+                .map_err(|_| ApiError::Identity(IdentityError::NotFound("Restaurant")))?;
+        let now = Timestamp::now();
+        if let Some(token) = session_token(&parts.headers)
+            && let Some(session) = sessions::authenticate(&state.db, &token, now).await?
+        {
+            return Ok(Self(
+                sessions::actor_in(&state.db, &session, restaurant, now).await?,
+            ));
+        }
+        if let Some(token) = device_token(&parts.headers)
+            && let Some(device) = devices::authenticate(&state.db, &token, now).await?
+        {
+            return if device.restaurant == restaurant {
+                Ok(Self(device))
+            } else {
+                Err(IdentityError::NotFound("Restaurant").into())
+            };
+        }
+        Err(ApiError::NotLoggedIn)
+    }
+}
+
 fn session_token(headers: &HeaderMap) -> Option<Token> {
+    cookie_value(headers, COOKIE)
+}
+
+fn device_token(headers: &HeaderMap) -> Option<Token> {
+    cookie_value(headers, DEVICE_COOKIE)
+}
+
+fn cookie_value(headers: &HeaderMap, cookie: &str) -> Option<Token> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == COOKIE)
+        .find(|(name, _)| *name == cookie)
         .map(|(_, value)| Token(value.to_owned()))
         .filter(|t| !t.0.is_empty())
 }
 
 fn cookie(value: &str, max_age_secs: i64, secure: bool) -> HeaderValue {
+    named_cookie(COOKIE, value, max_age_secs, secure)
+}
+
+fn named_cookie(name: &str, value: &str, max_age_secs: i64, secure: bool) -> HeaderValue {
     let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{COOKIE}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}"
+        "{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}"
     ))
     .expect("a cookie made of URL-safe characters")
 }
@@ -140,6 +200,7 @@ fn identity_status(e: &IdentityError) -> (StatusCode, &'static str) {
         IdentityError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
         IdentityError::NeedsConfirmation => (StatusCode::FORBIDDEN, "confirmation_required"),
         IdentityError::Invalid(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
+        IdentityError::NotFound("pairing code") => (StatusCode::BAD_REQUEST, "bad_pairing_code"),
         IdentityError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
         IdentityError::LastManager => (StatusCode::CONFLICT, "last_manager"),
         IdentityError::Database(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
@@ -329,4 +390,83 @@ async fn current_person(
         recently_confirmed: session.confirmed_recently(Timestamp::now()),
         restaurants,
     }))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct Pairing {
+    /// The code a Manager got, e.g. `K7Q4-M2XP`; case, spaces and dashes do
+    /// not matter.
+    code: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PairedDevice {
+    #[schema(value_type = String)]
+    restaurant: RestaurantId,
+    name: String,
+}
+
+/// Pairs this device with the Restaurant whose Manager gave the code; it
+/// then acts with Staff rights (cookie `tablr_device`).
+#[utoipa::path(post, path = "/auth/pair", request_body = Pairing, responses(
+    (status = 200, body = PairedDevice),
+    (status = 400, body = ErrorBody),
+))]
+async fn pair(
+    State(state): State<AppState>,
+    Json(body): Json<Pairing>,
+) -> Result<Response, ApiError> {
+    let paired =
+        tablr_identity::devices::complete_pairing(&state.db, &body.code, Timestamp::now()).await?;
+    let secure = state.auth.as_ref().is_some_and(|a| a.secure_cookies);
+    let mut response = Json(PairedDevice {
+        restaurant: paired.actor.restaurant,
+        name: paired.name,
+    })
+    .into_response();
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        named_cookie(
+            DEVICE_COOKIE,
+            &paired.token.0,
+            DEVICE_COOKIE_DAYS * 24 * 3600,
+            secure,
+        ),
+    );
+    Ok(response)
+}
+
+/// How the caller acts in a Restaurant.
+#[derive(Serialize, ToSchema)]
+pub struct Acting {
+    /// `manager`, `staff`, `agency` or `device`.
+    role: &'static str,
+    /// Whether a Sensitive Action would be allowed now.
+    may_make_sensitive_change: bool,
+}
+
+/// How the logged-in person or this Paired Device acts in a Restaurant.
+#[utoipa::path(get, path = "/api/restaurants/{restaurant}/acting",
+    params(("restaurant" = String, Path)),
+    responses(
+        (status = 200, body = Acting),
+        (status = 401, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+    ))]
+async fn whoami(InRestaurant(actor): InRestaurant) -> Json<Acting> {
+    Json(Acting {
+        role: match actor.who {
+            Who::Member {
+                role: Role::Manager,
+                ..
+            } => "manager",
+            Who::Member {
+                role: Role::Staff, ..
+            } => "staff",
+            Who::Agency { .. } => "agency",
+            Who::PairedDevice(_) => "device",
+            Who::Public => "public",
+        },
+        may_make_sensitive_change: actor.may_make_sensitive_change(),
+    })
 }
