@@ -2,7 +2,9 @@
 //! Paired Devices, Sensitive Action re-confirmation and the Audit Log.
 
 pub mod audit;
+pub mod login;
 pub mod memberships;
+pub mod sessions;
 
 use tablr_platform::actor::Role;
 

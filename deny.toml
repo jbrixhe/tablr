@@ -4,6 +4,15 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+# Each ignore says why it cannot affect Tablr; see D17 in docs/plan/phase-1.md.
+ignore = [
+  # rsa (Marvin attack): timing leaks in private-key operations. Tablr holds no
+  # RSA private key; openidconnect only verifies public signatures with it.
+  { id = "RUSTSEC-2023-0071", reason = "only public-key verification, no RSA private keys" },
+  # chrono is unmaintained, no known vulnerability; oauth2 and openidconnect
+  # require it. Revisit when they move off it.
+  { id = "RUSTSEC-2026-0543", reason = "required by openidconnect; no vulnerability" },
+]
 
 [licenses]
 unused-allowed-license = "allow"

@@ -12,6 +12,7 @@ serde.workspace = true
 sqlx.workspace = true
 tablr-bookings.workspace = true
 tablr-guests.workspace = true
+tablr-identity.workspace = true
 tablr-platform.workspace = true
 tablr-restaurants.workspace = true
 thiserror.workspace = true
@@ -24,6 +25,10 @@ utoipa.workspace = true
 utoipa-axum.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
+chrono = "0.4"
+openidconnect.workspace = true
+sha2.workspace = true
 http-body-util.workspace = true
 serde_json.workspace = true
 tower.workspace = true

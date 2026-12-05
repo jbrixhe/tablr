@@ -28,12 +28,15 @@ struct ApiDoc;
 #[derive(Clone)]
 pub struct AppState {
     pub db: Db,
+    /// `None` when logins are not configured.
+    pub auth: Option<crate::auth::Auth>,
 }
 
 /// The whole application: API routes, the OpenAPI document and request logging.
 pub fn app(state: AppState) -> Router {
     let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(health))
+        .merge(crate::auth::routes())
         .with_state(state)
         .split_for_parts();
 
@@ -125,6 +128,7 @@ mod tests {
             .unwrap();
         AppState {
             db: Db::from_pool(db),
+            auth: None,
         }
     }
 
@@ -150,7 +154,8 @@ mod tests {
         assert_eq!(
             get_json_with(
                 AppState {
-                    db: Db::from_pool(pool)
+                    db: Db::from_pool(pool),
+                    auth: None,
                 },
                 "/health"
             )
