@@ -13,13 +13,19 @@ use common::*;
 use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
 use tablr_bookings::{
-    NewBooking, Source, book_online, create_booking, lifecycle::verify, manage::find,
+    NewBooking, Source, book_online,
+    changes::{Change, change_booking},
+    create_booking,
+    lifecycle::{cancel, cancel_seating, confirm, decline, expire_due, verify},
+    manage::find,
 };
 use tablr_notifications::{
     mailer::{Email, MailError, Mailer},
     outbox::{Round, Settings, prepare_due, send_due},
 };
-use tablr_platform::db::Db;
+use tablr_platform::{actor::Privileged, db::Db};
+
+const JOB: Privileged = Privileged::Job { name: "test" };
 
 #[derive(Default)]
 struct Inbox {
@@ -198,7 +204,10 @@ async fn staff_bookings_email_guests_who_gave_an_address(pool: PgPool) {
     create_booking(&db, &r.staff, online(2, at(19, 30), ann), friday_evening)
         .await
         .unwrap();
-    assert_eq!(deliver(&db, &inbox, friday_evening).await.sent, 0);
+    deliver(&db, &inbox, friday_evening).await;
+    let to: Vec<String> = inbox.take().into_iter().map(|e| e.to_address).collect();
+    // Only Jan's reminder: Ann is already there.
+    assert_eq!(to, ["jan@example.be"]);
 }
 
 #[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
@@ -302,4 +311,211 @@ fn ann() -> tablr_guests::Details {
         email: Some("ann@example.be".into()),
         phone: Some("0476 00 00 00".into()),
     }
+}
+
+/// The subjects that went out, in order.
+fn subjects(inbox: &Inbox) -> Vec<String> {
+    inbox.take().into_iter().map(|e| e.subject).collect()
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn the_guest_hears_how_the_restaurant_answers(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let r = restaurant(&db, SALLE).await;
+    let inbox = Inbox::default();
+    // Two requests (8 reaches the Approval Threshold): one accepted, one declined.
+    let (accepted, _) = book_online(&db, &r.public, online(8, at(19, 30), marie()), now())
+        .await
+        .unwrap();
+    deliver(&db, &inbox, now()).await;
+    inbox.take();
+    confirm(&db, &r.staff, accepted.id, None, now())
+        .await
+        .unwrap();
+    deliver(&db, &inbox, now()).await;
+    let [email] = &inbox.take()[..] else {
+        panic!("one email")
+    };
+    assert_eq!(
+        email.subject,
+        "Votre réservation chez Chez Marie est confirmée"
+    );
+    assert!(email.text.contains("Bonne nouvelle"), "{}", email.text);
+
+    let mut saturday = online(8, at(19, 30), ann());
+    saturday.date = FRIDAY.tomorrow().unwrap();
+    let (declined, _) = book_online(&db, &r.public, saturday, now()).await.unwrap();
+    decline(&db, &r.staff, declined.id, now()).await.unwrap();
+    deliver(&db, &inbox, now()).await;
+    let sent = inbox.take();
+    let email = sent.last().unwrap();
+    assert_eq!(
+        email.subject,
+        "Votre demande chez Chez Marie n'a pas pu être acceptée"
+    );
+    // Over: the button books again, without the Manage Link.
+    assert!(email.text.contains(&format!(
+        "Réserver une autre date: https://book.example.be/book/{}?lang=fr\n",
+        r.public.restaurant
+    )));
+    assert!(!email.text.contains("#manage="));
+
+    // A request nobody answers is declined by Tablr, and the Guest told.
+    let mut sunday = online(8, at(19, 30), ann());
+    sunday.date = FRIDAY.tomorrow().unwrap().tomorrow().unwrap();
+    book_online(&db, &r.public, sunday, now()).await.unwrap();
+    let next_day = now() + SignedDuration::from_hours(25);
+    expire_due(&db, &JOB, next_day).await.unwrap();
+    deliver(&db, &inbox, next_day).await;
+    assert_eq!(
+        subjects(&inbox).last().unwrap(),
+        "Votre demande chez Chez Marie n'a pas pu être acceptée"
+    );
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn changes_and_cancellations_are_told_to_the_guest(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let r = restaurant(&db, SALLE).await;
+    let inbox = Inbox::default();
+    let (b, _) = book_online(&db, &r.public, online(2, at(19, 30), marie()), now())
+        .await
+        .unwrap();
+    deliver(&db, &inbox, now()).await;
+    inbox.take();
+    let later = |h, m| Change {
+        arrival: Some(at(h, m)),
+        ..Change::default()
+    };
+
+    change_booking(&db, &r.public, b.id, later(20, 0), now())
+        .await
+        .unwrap();
+    change_booking(&db, &r.staff, b.id, later(20, 30), now())
+        .await
+        .unwrap();
+    deliver(&db, &inbox, now()).await;
+    let sent = inbox.take();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].text.contains("Votre modification est enregistrée"));
+    assert!(
+        sent[1]
+            .text
+            .contains("Le restaurant a modifié votre réservation")
+    );
+    // Rendered when told, with the Booking as it then was.
+    assert!(sent[1].text.contains("à 20:30"), "{}", sent[1].text);
+    assert!(sent[1].text.contains("#manage="));
+
+    cancel(&db, &r.public, b.id, now()).await.unwrap();
+    deliver(&db, &inbox, now()).await;
+    let [email] = &inbox.take()[..] else {
+        panic!("one email")
+    };
+    assert_eq!(
+        email.subject,
+        "Votre réservation chez Chez Marie est annulée"
+    );
+    assert!(email.text.contains("Votre réservation est bien annulée."));
+
+    // The Restaurant closes the Seating: its Guests are told.
+    book_online(&db, &r.public, online(2, at(19, 30), ann()), now())
+        .await
+        .unwrap();
+    deliver(&db, &inbox, now()).await;
+    inbox.take();
+    let starts: Timestamp = "2027-01-15T18:00:00Z".parse().unwrap();
+    cancel_seating(&db, &r.staff, FRIDAY, starts, now())
+        .await
+        .unwrap();
+    deliver(&db, &inbox, now()).await;
+    let [email] = &inbox.take()[..] else {
+        panic!("one email")
+    };
+    assert_eq!(email.to_address, "ann@example.be");
+    assert!(
+        email.text.contains("le restaurant a dû annuler"),
+        "{}",
+        email.text
+    );
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn an_unconfirmed_ai_assistant_booking_lapses_with_a_word(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let r = restaurant(&db, SALLE).await;
+    let inbox = Inbox::default();
+    let new = NewBooking {
+        source: Source::AiAssistant,
+        ..online(2, at(19, 30), marie())
+    };
+    book_online(&db, &r.public, new, now()).await.unwrap();
+    let later = now() + SignedDuration::from_mins(16);
+    expire_due(&db, &JOB, later).await.unwrap();
+    deliver(&db, &inbox, later).await;
+    assert_eq!(
+        subjects(&inbox),
+        [
+            "Confirmez votre réservation chez Chez Marie",
+            "Votre réservation chez Chez Marie n'a pas été confirmée",
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn guests_are_reminded_once_a_day_ahead(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let r = restaurant(&db, SALLE).await;
+    let inbox = Inbox::default();
+    // Friday 19:30 in Brussels is 18:30 UTC.
+    let (_, token) = book_online(&db, &r.public, online(2, at(19, 30), marie()), now())
+        .await
+        .unwrap();
+    deliver(&db, &inbox, now()).await;
+    inbox.take();
+
+    let thursday = |h| -> Timestamp { format!("2027-01-14T{h}:00:00Z").parse().unwrap() };
+    deliver(&db, &inbox, thursday(18)).await;
+    assert_eq!(subjects(&inbox), Vec::<String>::new());
+    deliver(&db, &inbox, thursday(19)).await;
+    let [email] = &inbox.take()[..] else {
+        panic!("one email")
+    };
+    assert_eq!(email.subject, "Rappel : votre réservation chez Chez Marie");
+    assert!(email.text.contains("Modifier ou annuler: https://"));
+    deliver(&db, &inbox, thursday(20)).await;
+    assert_eq!(subjects(&inbox), Vec::<String>::new());
+
+    // Moved to Saturday after the reminder: reminded again on Friday.
+    let (id, _) = find(&db, &r.public, &token).await.unwrap();
+    let saturday = Change {
+        date: FRIDAY.tomorrow().ok(),
+        ..Change::default()
+    };
+    change_booking(&db, &r.public, id, saturday, thursday(20))
+        .await
+        .unwrap();
+    let friday: Timestamp = "2027-01-15T19:00:00Z".parse().unwrap();
+    deliver(&db, &inbox, friday).await;
+    assert_eq!(
+        subjects(&inbox),
+        [
+            "Votre réservation chez Chez Marie a été modifiée",
+            "Rappel : votre réservation chez Chez Marie",
+        ]
+    );
+
+    // Booked the day before: the confirmation is reminder enough (D44).
+    book_online(&db, &r.public, online(2, at(20, 0), ann()), now())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE bookings SET created_at = '2027-01-14T08:00:00Z' WHERE status = 'confirmed' AND arrival_at = '2027-01-15T19:00:00Z'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    deliver(&db, &inbox, thursday(21)).await;
+    assert_eq!(
+        subjects(&inbox),
+        ["Votre réservation chez Chez Marie est confirmée"]
+    );
 }
