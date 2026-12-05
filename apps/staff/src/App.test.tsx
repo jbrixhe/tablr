@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Day, Me, StaffBooking } from "./api";
 import { App } from "./App";
-import { today } from "./i18n";
+import { addDays, nowTime, today } from "./i18n";
 
 const CHEZ_MARIE = "r-marie";
 const BISTRO = "r-bistro";
@@ -61,6 +61,8 @@ let me: Me | null;
 let days: Record<string, Day>;
 let pairedWith: string | null;
 let calls: string[];
+let sent: { method: string; url: string; body: unknown }[];
+let refuse: string | null;
 
 function reply(status: number, body?: unknown) {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -80,6 +82,8 @@ beforeEach(() => {
   me = null;
   pairedWith = null;
   calls = [];
+  sent = [];
+  refuse = null;
   days = {};
   vi.stubGlobal(
     "fetch",
@@ -101,6 +105,15 @@ beforeEach(() => {
           : reply(401, { error: "unauthorized" });
       const day = url.match(/^\/api\/restaurants\/([^/]+)\/day\?date=(.+)$/);
       if (day) return reply(200, days[day[1]] ?? dayOf(day[1], []));
+      if (url.startsWith("/api/restaurants/") && method !== "GET") {
+        sent.push({
+          method,
+          url,
+          body: init.body ? JSON.parse(String(init.body)) : undefined,
+        });
+        if (refuse) return reply(409, { error: refuse, message: "refused" });
+        return reply(url.endsWith("/bookings") ? 201 : 200, booking({}));
+      }
       return reply(404, { error: "not_found" });
     }),
   );
@@ -247,5 +260,209 @@ describe("the Staff app", () => {
       .selectOptions(screen.getByLabelText("Restaurant"), BISTRO);
     expect(await screen.findByText("Paul Martin")).toBeInTheDocument();
     expect(localStorage.getItem("tablr.restaurant")).toBe(BISTRO);
+  });
+});
+
+describe("booking actions", () => {
+  const B = `/api/restaurants/${CHEZ_MARIE}/bookings`;
+  const tablet = (bookings: StaffBooking[]) => {
+    localStorage.setItem("tablr.device", CHEZ_MARIE);
+    pairedWith = CHEZ_MARIE;
+    days[CHEZ_MARIE] = dayOf("Chez Marie", bookings);
+    days[CHEZ_MARIE].tables.push({
+      id: "t3",
+      area: "a1",
+      name: "T3",
+      min: 2,
+      max: 4,
+    });
+    render(<App />);
+  };
+  const openRow = async (label: string) => {
+    const row = await screen.findByRole("listitem", { name: label });
+    await userEvent.setup().click(within(row).getByRole("button"));
+    return screen.getByRole("dialog");
+  };
+
+  it("accepts a pending booking", async () => {
+    const b = booking({ status: "pending", name: "Late Larry" });
+    tablet([b]);
+    const sheet = await openRow("19:30 Late Larry");
+    await userEvent
+      .setup()
+      .click(within(sheet).getByRole("button", { name: "Accepter" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toEqual([
+      { method: "POST", url: `${B}/${b.id}/confirm`, body: {} },
+    ]);
+  });
+
+  it("accepts a large party at the tables staff choose, free ones only", async () => {
+    const big = booking({
+      status: "pending",
+      name: "Big Party",
+      party_size: 4,
+      tables: [],
+    });
+    const other = booking({
+      arrival: "20:00",
+      name: "Jan Peeters",
+      tables: ["t1"],
+    });
+    tablet([big, other]);
+    const sheet = await openRow("19:30 Big Party");
+    const user = userEvent.setup();
+    await user.click(within(sheet).getByRole("button", { name: "Accepter" }));
+    expect(within(sheet).getByRole("button", { name: /T1/ })).toBeDisabled();
+    await user.click(within(sheet).getByRole("button", { name: /T2/ }));
+    expect(
+      within(sheet).getByText(/ne suffisent pas pour 4/),
+    ).toBeInTheDocument();
+    expect(
+      within(sheet).getByRole("button", { name: "Accepter à ces tables" }),
+    ).toBeDisabled();
+    await user.click(within(sheet).getByRole("button", { name: /T3/ }));
+    await user.click(
+      within(sheet).getByRole("button", { name: "Accepter à ces tables" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toEqual([
+      {
+        method: "POST",
+        url: `${B}/${big.id}/confirm`,
+        body: { tables: ["t2", "t3"] },
+      },
+    ]);
+  });
+
+  it("moves a booking to other tables", async () => {
+    const b = booking({ name: "Jan Peeters", tables: ["t1"] });
+    tablet([b]);
+    const sheet = await openRow("19:30 Jan Peeters");
+    const user = userEvent.setup();
+    await user.click(
+      within(sheet).getByRole("button", { name: "Changer de table" }),
+    );
+    await user.click(within(sheet).getByRole("button", { name: /T1/ }));
+    await user.click(within(sheet).getByRole("button", { name: /T2/ }));
+    await user.click(
+      within(sheet).getByRole("button", { name: "Installer ici" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toEqual([
+      { method: "PUT", url: `${B}/${b.id}/tables`, body: { tables: ["t2"] } },
+    ]);
+  });
+
+  it("cancels only after asking, and says why a change is refused", async () => {
+    const b = booking({ name: "Jan Peeters", email: "jan@example.be" });
+    tablet([b]);
+    const sheet = await openRow("19:30 Jan Peeters");
+    const user = userEvent.setup();
+    await user.click(
+      within(sheet).getByRole("button", { name: "Annuler la réservation" }),
+    );
+    expect(
+      within(sheet).getByText("Le client en est informé par email."),
+    ).toBeInTheDocument();
+    expect(sent).toEqual([]);
+    refuse = "too_late";
+    await user.click(
+      within(sheet).getByRole("button", { name: "Annuler la réservation" }),
+    );
+    expect(await within(sheet).findByRole("alert")).toHaveTextContent(
+      "trop tard",
+    );
+    refuse = null;
+    await user.click(
+      within(sheet).getByRole("button", { name: "Annuler la réservation" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent.map((c) => c.url)).toEqual([
+      `${B}/${b.id}/cancel`,
+      `${B}/${b.id}/cancel`,
+    ]);
+  });
+
+  it("marks arrivals once the seating has started, not before", async () => {
+    const past = booking({ name: "Past Paul", date: addDays(today(), -1) });
+    tablet([
+      past,
+      booking({
+        name: "Future Fran",
+        date: addDays(today(), 1),
+        arrival: "20:00",
+      }),
+    ]);
+    let sheet = await openRow("20:00 Future Fran");
+    expect(within(sheet).queryByRole("button", { name: "Arrivé" })).toBeNull();
+    const user = userEvent.setup();
+    await user.click(within(sheet).getByRole("button", { name: "Fermer" }));
+    sheet = await openRow("19:30 Past Paul");
+    await user.click(within(sheet).getByRole("button", { name: "Arrivé" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toEqual([
+      {
+        method: "PUT",
+        url: `${B}/${past.id}/outcome`,
+        body: { outcome: "arrived" },
+      },
+    ]);
+  });
+
+  it("books by phone, and seats a walk-in now with nothing but a party size", async () => {
+    tablet([]);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: /Réservation/ }),
+    );
+    let sheet = screen.getByRole("dialog", { name: "Nouvelle réservation" });
+    await user.type(within(sheet).getByLabelText("Heure d'arrivée"), "20:15");
+    await user.clear(within(sheet).getByLabelText("Personnes"));
+    await user.type(within(sheet).getByLabelText("Personnes"), "5");
+    await user.type(within(sheet).getByLabelText("Nom"), "Sophie Lambert");
+    await user.type(within(sheet).getByLabelText(/Téléphone/), "0476 11 22 33");
+    refuse = "full";
+    await user.click(within(sheet).getByRole("button", { name: "Réserver" }));
+    expect(await within(sheet).findByRole("alert")).toHaveTextContent(
+      "Plus de table libre",
+    );
+    expect(sent[0].body).toEqual({
+      date: today(),
+      arrival: "20:15",
+      party_size: 5,
+      name: "Sophie Lambert",
+      phone: "0476 11 22 33",
+    });
+
+    refuse = null;
+    sent = [];
+    await user.click(within(sheet).getByRole("button", { name: "Fermer" }));
+    await user.click(
+      screen.getByRole("button", { name: "Client sans réservation" }),
+    );
+    sheet = screen.getByRole("dialog", { name: "Client sans réservation" });
+    expect(within(sheet).getByLabelText("Heure d'arrivée")).toHaveValue(
+      nowTime(),
+    );
+    expect(within(sheet).queryByLabelText(/Email/)).toBeNull();
+    await user.click(within(sheet).getByRole("button", { name: "Installer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toEqual([
+      {
+        method: "POST",
+        url: B,
+        body: { date: today(), arrival: nowTime(), party_size: 2 },
+      },
+    ]);
+  });
+
+  it("offers no walk-in on another day", async () => {
+    history.replaceState(null, "", `/?date=${addDays(today(), 3)}`);
+    tablet([]);
+    await screen.findByRole("button", { name: /Réservation/ });
+    expect(
+      screen.queryByRole("button", { name: "Client sans réservation" }),
+    ).toBeNull();
   });
 });
