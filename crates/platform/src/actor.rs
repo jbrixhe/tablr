@@ -33,6 +33,9 @@ pub enum Who {
     Member { person: PersonId, role: Role },
     /// A Paired Device, acting with Staff rights.
     PairedDevice(DeviceId),
+    /// The Agency, acting inside a Restaurant with a Manager's rights; all it
+    /// does there goes to the Audit Log.
+    Agency { person: PersonId },
     /// Someone without a login: a Guest through the Booking Widget, Booking
     /// Link or public API.
     Public,
@@ -54,8 +57,21 @@ impl Actor {
             Who::Member {
                 role: Role::Manager,
                 ..
-            }
+            } | Who::Agency { .. }
         )
+    }
+
+    /// Whether this Actor has Staff rights: anyone but the public.
+    pub fn is_staff(&self) -> bool {
+        !matches!(self.who, Who::Public)
+    }
+
+    /// The person behind this Actor, if any.
+    pub fn person(&self) -> Option<PersonId> {
+        match self.who {
+            Who::Member { person, .. } | Who::Agency { person } => Some(person),
+            Who::PairedDevice(_) | Who::Public => None,
+        }
     }
 }
 
@@ -67,4 +83,6 @@ pub enum Privileged {
     Agency { person: PersonId },
     /// A background job such as reminders, anonymisation or the Directory.
     Job { name: &'static str },
+    /// Logging a person in: finding them and their Memberships.
+    Login,
 }

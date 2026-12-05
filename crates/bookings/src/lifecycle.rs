@@ -270,7 +270,7 @@ pub(crate) fn pending_deadline(now: Timestamp, seating_starts: Timestamp) -> Tim
 
 pub(crate) fn require_staff(actor: &Actor) -> Result<(), BookingError> {
     match actor.who {
-        Who::Member { .. } | Who::PairedDevice(_) => Ok(()),
+        Who::Member { .. } | Who::PairedDevice(_) | Who::Agency { .. } => Ok(()),
         Who::Public => Err(BookingError::Forbidden),
     }
 }

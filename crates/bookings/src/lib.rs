@@ -375,7 +375,7 @@ pub async fn create_booking(
 fn channel_of(actor: &Actor) -> Channel {
     match actor.who {
         Who::Public => Channel::Guest,
-        Who::Member { .. } | Who::PairedDevice(_) => Channel::Staff,
+        Who::Member { .. } | Who::PairedDevice(_) | Who::Agency { .. } => Channel::Staff,
     }
 }
 

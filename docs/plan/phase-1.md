@@ -227,3 +227,7 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D6 (M2, setup):** Tables and Table Combinations are removed, not deleted, so past Bookings keep their record; a removed name can be used again. Removing a Table removes the Combinations it is in.
 - **D7 (M2, setup):** restaurant setup reads Bookings only through the `upcoming_bookings` view (`security_invoker`), not the bookings tables; the isolation guard now also reports views that would read past Restaurant isolation.
 - **D8 (M2, setup):** Staff cancel a whole Seating with one action (`cancel_seating`), which returns the cancelled Bookings so M5 can tell their Guests in one message each. Removing Areas is left for M6, when the staff app needs it.
+- **D9 (M3, Memberships):** Managers (and the Agency) invite people as Managers or Staff, change their role and remove them; only Managers see the list of Members and the Audit Log. A Restaurant always keeps at least one Manager.
+- **D10 (M3, people):** a person exists once in Tablr, by email; a Restaurant inviting someone already known cannot change their name or language. Inside a Restaurant, only its own Members are visible.
+- **D11 (M3, Agency):** the Agency acts inside a Restaurant with a Manager's rights, and the Audit Log shows it as "Agency".
+- **D12 (M3, Audit Log):** entries can only be added, never changed or removed by Tablr. They keep the person's id after the person leaves the Restaurant, but no longer show their name. Entries never hold Guest contact details.
