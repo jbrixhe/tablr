@@ -26,6 +26,9 @@ run:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -f dev/rauthy/local/tablr.env ]; then set -a; . dev/rauthy/local/tablr.env; set +a; fi
+    # Cloudflare's published Turnstile test keys: every check passes.
+    export TABLR_TURNSTILE_SITE_KEY="${TABLR_TURNSTILE_SITE_KEY:-1x00000000000000000000AA}"
+    export TABLR_TURNSTILE_SECRET="${TABLR_TURNSTILE_SECRET:-1x0000000000000000000000000000000AA}"
     cargo run -p tablr-server
 
 # Start Rauthy for logins (http://localhost:8080/auth/v1/) and Mailcrab for its emails (http://localhost:1080)

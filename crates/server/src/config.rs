@@ -20,6 +20,25 @@ pub struct Config {
     /// `TABLR_RAUTHY_URL` and `TABLR_RAUTHY_API_KEY` (`name$secret`), both or
     /// neither: Rauthy's admin API, to create accounts for invited people.
     pub rauthy_admin: Option<RauthyAdmin>,
+    /// `TABLR_TURNSTILE_SITE_KEY` and `TABLR_TURNSTILE_SECRET`, both or
+    /// neither: the Booking Widget's bot check.
+    pub turnstile: Option<TurnstileKeys>,
+}
+
+/// Cloudflare Turnstile keys. The secret never shows in `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TurnstileKeys {
+    pub site_key: String,
+    pub secret: String,
+}
+
+impl std::fmt::Debug for TurnstileKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnstileKeys")
+            .field("site_key", &self.site_key)
+            .field("secret", &"<redacted>")
+            .finish()
+    }
 }
 
 /// Rauthy's admin API. Its key never shows in `Debug`.
@@ -145,6 +164,16 @@ impl Config {
             (None, Some(_)) => return Err(ConfigError::Missing("TABLR_RAUTHY_URL")),
         };
 
+        let turnstile = match (
+            lookup("TABLR_TURNSTILE_SITE_KEY").filter(|v| !v.is_empty()),
+            lookup("TABLR_TURNSTILE_SECRET").filter(|v| !v.is_empty()),
+        ) {
+            (Some(site_key), Some(secret)) => Some(TurnstileKeys { site_key, secret }),
+            (None, None) => None,
+            (Some(_), None) => return Err(ConfigError::Missing("TABLR_TURNSTILE_SECRET")),
+            (None, Some(_)) => return Err(ConfigError::Missing("TABLR_TURNSTILE_SITE_KEY")),
+        };
+
         Ok(Self {
             database_url,
             listen_addr,
@@ -152,6 +181,7 @@ impl Config {
             public_url,
             oidc,
             rauthy_admin,
+            turnstile,
         })
     }
 }
@@ -184,6 +214,7 @@ mod tests {
                 public_url: "http://localhost:8000".into(),
                 oidc: None,
                 rauthy_admin: None,
+                turnstile: None,
             })
         );
     }
@@ -261,11 +292,14 @@ mod tests {
             config(&[
                 ("TABLR_RAUTHY_URL", "http://localhost:8080/auth/v1/"),
                 ("TABLR_RAUTHY_API_KEY", "tablr$k3ysecret"),
+                ("TABLR_TURNSTILE_SITE_KEY", "0x4AAsite"),
+                ("TABLR_TURNSTILE_SECRET", "0x4AAturn5ecret"),
             ])
             .unwrap()
         );
         assert!(!printed.contains("s3cret"), "{printed}");
         assert!(!printed.contains("k3ysecret"), "{printed}");
+        assert!(!printed.contains("turn5ecret"), "{printed}");
         assert!(printed.contains("localhost:8080"), "{printed}");
     }
 }

@@ -106,12 +106,36 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    let turnstile = match &config.turnstile {
+        Some(keys) => Some(tablr_server::public::BotCheck {
+            site_key: keys.site_key.clone(),
+            verifier: tablr_identity::turnstile::Turnstile::new(
+                tablr_identity::turnstile::SITEVERIFY,
+                &keys.secret,
+            )?,
+        }),
+        None => {
+            tracing::warn!(
+                "TABLR_TURNSTILE_SITE_KEY is not set: every public Booking counts as an AI Assistant's"
+            );
+            None
+        }
+    };
+
     let listener = TcpListener::bind(config.listen_addr).await?;
     tracing::info!(addr = %config.listen_addr, "listening");
 
-    axum::serve(listener, http::app(AppState { db, auth, accounts }))
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        http::app(AppState {
+            db,
+            auth,
+            accounts,
+            turnstile,
+        }),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
 
     tracing::info!("stopped");
     Ok(())

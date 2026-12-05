@@ -118,6 +118,10 @@ _Avoid_: Plugin, booking page
 A shareable address that opens a Restaurant's Booking Widget already filled in with a date, Party Size, Area and language.
 _Avoid_: Deep link, prefill URL
 
+**Manage Link**:
+The private address, given only to the Guest, from which they see, change or cancel their own Booking (and confirm it, when an AI Assistant made it). Whoever holds it can manage that one Booking.
+_Avoid_: Booking token, magic link
+
 ## Restaurant information
 
 **Restaurant Profile**:

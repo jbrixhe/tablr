@@ -7,6 +7,7 @@ pub mod devices;
 pub mod login;
 pub mod memberships;
 pub mod sessions;
+pub mod turnstile;
 
 use tablr_platform::actor::Role;
 
