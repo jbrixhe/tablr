@@ -62,6 +62,18 @@ _Avoid_: Request, enquiry, tentative booking
 A Booking the Restaurant has committed to honour, either instantly or after Staff approval.
 _Avoid_: Accepted booking, approved booking
 
+**Cancelled Booking**:
+A Booking the Guest or the Restaurant called off. Its Tables are free again.
+_Avoid_: Deleted booking, void
+
+**Declined Booking**:
+A Pending Booking the Restaurant turned down, or that Staff did not answer in time. Its Tables are free again.
+_Avoid_: Rejected booking, refused booking
+
+**Expired Booking**:
+An Unverified Booking the Guest did not confirm in time. Its Tables are free again.
+_Avoid_: Lapsed booking, timed-out booking
+
 **Approval Threshold**:
 The Party Size from which a Restaurant requires Staff approval, so that a new Booking starts as a Pending Booking. A party too large for any Table or Table Combination always starts as a Pending Booking.
 _Avoid_: Large group limit, manual approval size
@@ -87,7 +99,7 @@ The outcome of a Booking whose Guest turned up, recorded by Staff.
 _Avoid_: Seated, honoured, completed
 
 **No-show**:
-The outcome of a Booking whose Guest did not turn up and did not cancel, recorded by Staff.
+The outcome of a Booking whose Guest did not turn up and did not cancel, recorded by Staff. Its Tables are free again for the rest of the Seating.
 _Avoid_: Missed booking, absent
 
 **Party Size**:

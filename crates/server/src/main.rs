@@ -1,4 +1,6 @@
-use tablr_platform::db::Db;
+use std::time::Duration;
+
+use tablr_platform::{actor::Privileged, db::Db};
 use tablr_server::{
     config::Config,
     http::{self, AppState},
@@ -38,6 +40,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(other) => return Err(format!("unknown command {other:?}; use serve or seed").into()),
     }
 
+    tokio::spawn(end_overdue_bookings(db.clone()));
+
     let listener = TcpListener::bind(config.listen_addr).await?;
     tracing::info!(addr = %config.listen_addr, "listening");
 
@@ -47,6 +51,30 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("stopped");
     Ok(())
+}
+
+/// Every minute, ends Unverified Bookings the Guest did not confirm and
+/// Pending Bookings Staff did not answer, freeing their Tables.
+async fn end_overdue_bookings(db: Db) {
+    let job = Privileged::Job {
+        name: "end overdue bookings",
+    };
+    let mut every_minute = tokio::time::interval(Duration::from_secs(60));
+    every_minute.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every_minute.tick().await;
+        match tablr_bookings::lifecycle::expire_due(&db, &job, jiff::Timestamp::now()).await {
+            Ok(ended) if ended.expired + ended.declined > 0 => {
+                tracing::info!(
+                    expired = ended.expired,
+                    declined = ended.declined,
+                    "ended overdue bookings"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => tracing::error!(%error, "could not end overdue bookings"),
+        }
+    }
 }
 
 /// Resolves on Ctrl-C or SIGTERM, so in-flight requests finish before exit.
