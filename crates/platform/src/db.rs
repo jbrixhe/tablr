@@ -69,7 +69,12 @@ impl Db {
 
     /// A transaction across all Restaurants, bypassing Row-Level Security.
     pub async fn begin_privileged(&self, why: &Privileged) -> Result<Tx, sqlx::Error> {
-        tracing::info!(?why, "privileged database transaction");
+        match why {
+            // Every request with a session goes through here: not worth an
+            // info line each time.
+            Privileged::Login => tracing::debug!(?why, "privileged database transaction"),
+            _ => tracing::info!(?why, "privileged database transaction"),
+        }
         self.pool.begin().await
     }
 }

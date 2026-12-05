@@ -11,6 +11,19 @@ pub struct Config {
     pub listen_addr: SocketAddr,
     /// `TABLR_LOG_FORMAT`: `json` (default) or `pretty`.
     pub log_format: LogFormat,
+    /// `TABLR_PUBLIC_URL`: where browsers reach Tablr, default
+    /// `http://localhost:8000`. Cookies are `Secure` when it is `https`.
+    pub public_url: String,
+    /// `TABLR_OIDC_ISSUER` and `TABLR_OIDC_CLIENT_ID`, both or neither:
+    /// without them nobody can log in.
+    pub oidc: Option<Oidc>,
+}
+
+/// Where Rauthy is, and Tablr's client id there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Oidc {
+    pub issuer: String,
+    pub client_id: String,
 }
 
 /// A database URL. It can hold a password, so `Debug` never prints it.
@@ -81,10 +94,34 @@ impl Config {
             }
         };
 
+        let public_url = lookup("TABLR_PUBLIC_URL")
+            .unwrap_or_else(|| "http://localhost:8000".into())
+            .trim_end_matches('/')
+            .to_owned();
+        if !(public_url.starts_with("https://") || public_url.starts_with("http://")) {
+            return Err(ConfigError::Invalid {
+                name: "TABLR_PUBLIC_URL",
+                value: public_url,
+                reason: "expected an http(s) URL",
+            });
+        }
+
+        let oidc = match (
+            lookup("TABLR_OIDC_ISSUER").filter(|v| !v.is_empty()),
+            lookup("TABLR_OIDC_CLIENT_ID").filter(|v| !v.is_empty()),
+        ) {
+            (Some(issuer), Some(client_id)) => Some(Oidc { issuer, client_id }),
+            (None, None) => None,
+            (Some(_), None) => return Err(ConfigError::Missing("TABLR_OIDC_CLIENT_ID")),
+            (None, Some(_)) => return Err(ConfigError::Missing("TABLR_OIDC_ISSUER")),
+        };
+
         Ok(Self {
             database_url,
             listen_addr,
             log_format,
+            public_url,
+            oidc,
         })
     }
 }
@@ -114,6 +151,8 @@ mod tests {
                 database_url: DatabaseUrl(DB.into()),
                 listen_addr: "127.0.0.1:8000".parse().unwrap(),
                 log_format: LogFormat::Json,
+                public_url: "http://localhost:8000".into(),
+                oidc: None,
             })
         );
     }
@@ -142,6 +181,35 @@ mod tests {
             config(&[("TABLR_LOG_FORMAT", "xml")]),
             Err(ConfigError::Invalid {
                 name: "TABLR_LOG_FORMAT",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn reads_the_login_settings_together() {
+        let c = config(&[
+            ("TABLR_PUBLIC_URL", "https://app.example.be/"),
+            ("TABLR_OIDC_ISSUER", "https://auth.example.be/auth/v1/"),
+            ("TABLR_OIDC_CLIENT_ID", "tablr"),
+        ])
+        .unwrap();
+        assert_eq!(c.public_url, "https://app.example.be");
+        assert_eq!(
+            c.oidc,
+            Some(Oidc {
+                issuer: "https://auth.example.be/auth/v1/".into(),
+                client_id: "tablr".into()
+            })
+        );
+        assert_eq!(
+            config(&[("TABLR_OIDC_ISSUER", "https://auth.example.be/auth/v1/")]),
+            Err(ConfigError::Missing("TABLR_OIDC_CLIENT_ID"))
+        );
+        assert!(matches!(
+            config(&[("TABLR_PUBLIC_URL", "app.example.be")]),
+            Err(ConfigError::Invalid {
+                name: "TABLR_PUBLIC_URL",
                 ..
             })
         ));

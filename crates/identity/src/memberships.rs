@@ -188,6 +188,25 @@ pub struct Person {
     pub agency: bool,
 }
 
+/// A logged-in person's own details.
+pub async fn me(db: &Db, person: PersonId) -> Result<Person, IdentityError> {
+    let mut tx = db.begin_privileged(&Privileged::Login).await?;
+    let row: Option<(PersonId, String, String, String, bool)> =
+        sqlx::query_as("SELECT id, email, name, language, agency FROM people WHERE id = $1")
+            .bind(person)
+            .fetch_optional(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    let (id, email, name, language, agency) = row.ok_or(IdentityError::NotFound("person"))?;
+    Ok(Person {
+        id,
+        email,
+        name,
+        language,
+        agency,
+    })
+}
+
 /// One of a person's Memberships, at login.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MembershipOf {
