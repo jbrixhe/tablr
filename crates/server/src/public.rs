@@ -448,7 +448,7 @@ fn guest_view(b: &Booking, tz: &TimeZone) -> GuestBooking {
     }
 }
 
-async fn time_zone(state: &AppState, actor: &Actor) -> Result<TimeZone, ApiError> {
+pub(crate) async fn time_zone(state: &AppState, actor: &Actor) -> Result<TimeZone, ApiError> {
     let r = restaurant(&state.db, actor).await?;
     TimeZone::get(&r.time_zone).map_err(|_| {
         ApiError::Setup(tablr_restaurants::SetupError::Invalid(
@@ -457,19 +457,19 @@ async fn time_zone(state: &AppState, actor: &Actor) -> Result<TimeZone, ApiError
     })
 }
 
-fn local_time(t: Timestamp, tz: &TimeZone) -> String {
+pub(crate) fn local_time(t: Timestamp, tz: &TimeZone) -> String {
     t.to_zoned_datetime(tz.clone())
         .time()
         .strftime("%H:%M")
         .to_string()
 }
 
-fn parse_date(s: &str) -> Result<Date, ApiError> {
+pub(crate) fn parse_date(s: &str) -> Result<Date, ApiError> {
     s.parse()
         .map_err(|_| ApiError::BadRequest(format!("{s:?} is not a date like 2027-01-15")))
 }
 
-fn parse_time(s: &str) -> Result<Time, ApiError> {
+pub(crate) fn parse_time(s: &str) -> Result<Time, ApiError> {
     s.parse()
         .map_err(|_| ApiError::BadRequest(format!("{s:?} is not a time like 19:30")))
 }

@@ -153,6 +153,8 @@ React app (Vite) built with `packages/ui`, for Managers, Staff and Paired Device
 - Guest records with visit history and No-shows.
 - Settings for Managers (everything from M1), Memberships, Paired Devices, Audit Log.
 
+Done so far: the Staff API for service (6a): the day's Seatings, Tables and Bookings; phone Bookings and walk-ins; moving Tables; changing, confirming, declining and cancelling; Arrived and No-show; cancelling a Seating. A test walks every Restaurant endpoint in the OpenAPI document and checks none opens without a login or for another Restaurant.
+
 **Demo:** a full evening of service simulated on a tablet.
 
 ### M7: AI Assistants and Directory
@@ -274,3 +276,4 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D45 (M5, Restaurant emails):** they go to the Restaurant Profile's email unless a Manager sets another; new Bookings, changes, cancellations and the morning summary are on until turned off, while requests to accept always go out. Only what Guests (or Tablr) did is emailed: Staff know what they did. Replies go to the Guest. Changing where they go is a Sensitive Action, in the Audit Log. The Staff app shows these choices from M6; until then the emails' button opens Tablr's home.
 - **D46 (M5, request reminder):** a request still unanswered an hour before Tablr declines it is recalled to the Restaurant once, if it had at least two hours in all.
 - **D47 (M5, morning summary):** sent once a day between 08:00 and 11:00 Restaurant time, listing the day's Confirmed and Pending Bookings by Seating with their notes; nothing on a day without Bookings.
+- **D48 (M6, moving Tables):** Staff may move a Booking to any free Tables that together seat the party, including for a Booking already seated; the Guest is not emailed, since where they sit is the Restaurant's business. The day view shows each Booking's Guest as the Restaurant knows them.

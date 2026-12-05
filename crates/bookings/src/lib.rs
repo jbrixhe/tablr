@@ -29,6 +29,7 @@ use tablr_restaurants::{
 };
 
 pub mod changes;
+pub mod day;
 pub mod events;
 pub mod lifecycle;
 pub mod manage;

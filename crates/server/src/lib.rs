@@ -11,4 +11,5 @@ pub mod public;
 pub mod rebuild;
 pub mod seed;
 pub mod site;
+pub mod staff;
 pub mod telemetry;
