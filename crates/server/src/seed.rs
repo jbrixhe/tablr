@@ -200,7 +200,8 @@ pub async fn seed(db: &Db) -> Result<Seeded, SetupError> {
                 longitude: 4.3725,
             }),
             phone: Some("+32 2 000 00 00".into()),
-            email: None,
+            // Its emails land in Mailcrab locally.
+            email: Some("contact@demo.example".into()),
             website: Some("https://demo.example".into()),
             listed: false,
             booking_note: Translated::of([

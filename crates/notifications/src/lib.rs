@@ -6,4 +6,6 @@ mod guest;
 mod layout;
 pub mod mailer;
 pub mod outbox;
+mod restaurant;
+pub mod settings;
 mod words;

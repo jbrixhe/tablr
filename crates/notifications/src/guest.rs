@@ -190,7 +190,7 @@ pub(crate) fn render<'a>(email: GuestEmail, a: &'a About<'a>) -> (String, Conten
         subject,
         Content {
             restaurant: name,
-            hello: (w.hello)(a.guest_name),
+            hello: Some((w.hello)(a.guest_name)),
             lead,
             details,
             button: Some(button),

@@ -131,9 +131,11 @@ Waiting for hosting: Rauthy deployed behind the Tunnel, and Cloudflare Access in
 
 Waiting for hosting: rate limiting at the Cloudflare edge, real Turnstile keys, and each Restaurant's Cloudflare Pages deploy hook (`tablr-server site-hook <id> <url>`).
 
-### M5: Notifications
+### M5: Notifications ✅ (except sending from each Restaurant's own domain, which waits for the Brevo account)
 
-Done so far: the outbox and sending by SMTP with retries (5a), and every Guest email: confirmation, "please confirm", request received, accepted, declined, changed, cancelled, lapsed and the reminder (5a, 5b). See them in Mailcrab with `just auth && just run`.
+Done: the outbox and sending by SMTP with retries (5a); every Guest email (5a, 5b); the Restaurant's emails, its choices, request reminders and the morning summary (5c). See them all in Mailcrab with `just auth && just run`: the demo Restaurant's go to contact@demo.example.
+
+Waiting for the Brevo account: verifying each Restaurant's domain with Brevo and adding its DNS records through the Cloudflare API, so its emails come from its own address (D39).
 
 - Transactional outbox: emails are queued in the Booking's transaction and sent after commit.
 - Brevo integration; each Restaurant's domain verified once, its DNS records added through the Cloudflare API; replies go to the Restaurant's own inbox.
@@ -269,3 +271,6 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D42 (M5, failures):** an email the mail server refuses is tried again after 1, 5 and 15 minutes, 1 hour and 4 hours, then given up. Once sent or given up, an email's text (which holds the Manage Link) is deleted; who it went to and when stays.
 - **D43 (M5, receipts):** Guests also get an email when they change or cancel a Booking themselves, not only when the Restaurant does: a written record of what they did. A Booking that is over (declined, cancelled, lapsed) offers to book another date instead of the Manage Link.
 - **D44 (M5, reminders):** a Confirmed Booking is reminded 24 hours ahead, once for its arrival time (again if it moves). A Booking made within 36 hours of arriving gets no reminder: its confirmation is recent enough.
+- **D45 (M5, Restaurant emails):** they go to the Restaurant Profile's email unless a Manager sets another; new Bookings, changes, cancellations and the morning summary are on until turned off, while requests to accept always go out. Only what Guests (or Tablr) did is emailed: Staff know what they did. Replies go to the Guest. Changing where they go is a Sensitive Action, in the Audit Log. The Staff app shows these choices from M6; until then the emails' button opens Tablr's home.
+- **D46 (M5, request reminder):** a request still unanswered an hour before Tablr declines it is recalled to the Restaurant once, if it had at least two hours in all.
+- **D47 (M5, morning summary):** sent once a day between 08:00 and 11:00 Restaurant time, listing the day's Confirmed and Pending Bookings by Seating with their notes; nothing on a day without Bookings.

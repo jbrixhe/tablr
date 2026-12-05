@@ -19,11 +19,18 @@ use tablr_bookings::{
     lifecycle::{cancel, cancel_seating, confirm, decline, expire_due, verify},
     manage::find,
 };
+use tablr_notifications::settings::{
+    NotificationSettings, notification_settings, set_notification_settings,
+};
 use tablr_notifications::{
     mailer::{Email, MailError, Mailer},
     outbox::{Round, Settings, prepare_due, send_due},
 };
-use tablr_platform::{actor::Privileged, db::Db};
+use tablr_platform::{
+    actor::{Actor, Privileged},
+    db::Db,
+};
+use tablr_restaurants::SetupError;
 
 const JOB: Privileged = Privileged::Job { name: "test" };
 
@@ -518,4 +525,244 @@ async fn guests_are_reminded_once_a_day_ahead(pool: PgPool) {
         subjects(&inbox),
         ["Votre réservation chez Chez Marie est confirmée"]
     );
+}
+
+/// The Restaurant's emails go to `salle@chezmarie.be`, as `chose`.
+async fn send_restaurant_emails(db: &Db, r: &Restaurant, chose: NotificationSettings) {
+    let settings = NotificationSettings {
+        email: Some("Salle@ChezMarie.be".into()),
+        ..chose
+    };
+    set_notification_settings(db, &r.manager, settings)
+        .await
+        .unwrap();
+}
+
+/// What went to the Restaurant: subjects, in order.
+fn to_restaurant(sent: &[Email]) -> Vec<String> {
+    sent.iter()
+        .filter(|e| e.to_address == "salle@chezmarie.be")
+        .map(|e| e.subject.clone())
+        .collect()
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn the_restaurant_hears_what_guests_did(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let r = restaurant(&db, SALLE).await;
+    let inbox = Inbox::default();
+    send_restaurant_emails(&db, &r, NotificationSettings::default()).await;
+
+    let (b, _) = book_online(&db, &r.public, online(2, at(19, 30), marie()), now())
+        .await
+        .unwrap();
+    deliver(&db, &inbox, now()).await;
+    let sent = inbox.take();
+    assert_eq!(
+        to_restaurant(&sent),
+        ["Nouvelle réservation – Marie Dubois, vendredi 15 janvier 2027 à 19:30, 2 personnes"]
+    );
+    let email = sent
+        .iter()
+        .find(|e| e.to_address == "salle@chezmarie.be")
+        .unwrap();
+    assert_eq!(email.from_name, "Tablr");
+    assert_eq!(email.reply_to.as_deref(), Some("marie@example.be"));
+    assert!(email.text.contains("+32475123456"), "{}", email.text);
+    assert!(email.text.contains("Réservée en ligne"));
+    // Never the Guest's Manage Link.
+    assert!(!email.text.contains("#manage="));
+
+    // What Staff do themselves is not emailed back to them.
+    create_booking(&db, &r.staff, walk_in(2, at(19, 0)), now())
+        .await
+        .unwrap();
+    let change = Change {
+        arrival: Some(at(20, 0)),
+        ..Change::default()
+    };
+    change_booking(&db, &r.public, b.id, change, now())
+        .await
+        .unwrap();
+    cancel(&db, &r.public, b.id, now()).await.unwrap();
+    deliver(&db, &inbox, now()).await;
+    assert_eq!(
+        to_restaurant(&inbox.take()),
+        [
+            "Réservation modifiée – Marie Dubois, vendredi 15 janvier 2027 à 20:00, 2 personnes",
+            "Réservation annulée – Marie Dubois, vendredi 15 janvier 2027 à 20:00, 2 personnes",
+        ]
+    );
+
+    // A Restaurant that wants none of these gets none.
+    let quiet = NotificationSettings {
+        new_bookings: false,
+        changes: false,
+        cancellations: false,
+        ..NotificationSettings::default()
+    };
+    send_restaurant_emails(&db, &r, quiet).await;
+    let (b, _) = book_online(&db, &r.public, online(2, at(19, 30), ann()), now())
+        .await
+        .unwrap();
+    cancel(&db, &r.public, b.id, now()).await.unwrap();
+    deliver(&db, &inbox, now()).await;
+    assert_eq!(to_restaurant(&inbox.take()), Vec::<String>::new());
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn requests_always_reach_the_restaurant_and_are_recalled(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let r = restaurant(&db, SALLE).await;
+    let inbox = Inbox::default();
+    let quiet = NotificationSettings {
+        new_bookings: false,
+        changes: false,
+        cancellations: false,
+        morning_summary: false,
+        ..NotificationSettings::default()
+    };
+    send_restaurant_emails(&db, &r, quiet).await;
+
+    // 8 reaches the Approval Threshold; declined unanswered Monday 10:00.
+    book_online(&db, &r.public, online(8, at(19, 30), marie()), now())
+        .await
+        .unwrap();
+    deliver(&db, &inbox, now()).await;
+    let sent = inbox.take();
+    assert_eq!(
+        to_restaurant(&sent),
+        ["Demande à accepter – Marie Dubois, vendredi 15 janvier 2027 à 19:30, 8 personnes"]
+    );
+    let email = sent
+        .iter()
+        .find(|e| e.to_address == "salle@chezmarie.be")
+        .unwrap();
+    assert!(
+        email
+            .text
+            .contains("Sans réponse avant lundi 11 janvier 2027 à 10:00"),
+        "{}",
+        email.text
+    );
+
+    let monday =
+        |h: i8, m: i8| -> Timestamp { format!("2027-01-11T{h:02}:{m:02}:00Z").parse().unwrap() };
+    deliver(&db, &inbox, monday(7, 59)).await;
+    assert_eq!(to_restaurant(&inbox.take()), Vec::<String>::new());
+    deliver(&db, &inbox, monday(8, 1)).await;
+    assert_eq!(
+        to_restaurant(&inbox.take()),
+        [
+            "Rappel : demande à accepter – Marie Dubois, vendredi 15 janvier 2027 à 19:30, 8 personnes"
+        ]
+    );
+    deliver(&db, &inbox, monday(8, 30)).await;
+    assert_eq!(to_restaurant(&inbox.take()), Vec::<String>::new());
+
+    expire_due(&db, &JOB, monday(9, 0)).await.unwrap();
+    deliver(&db, &inbox, monday(9, 0)).await;
+    assert_eq!(
+        to_restaurant(&inbox.take()),
+        [
+            "Demande refusée faute de réponse – Marie Dubois, vendredi 15 janvier 2027 à 19:30, 8 personnes"
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn the_morning_summary_lists_the_day_once(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let r = restaurant(&db, SALLE).await;
+    let inbox = Inbox::default();
+    send_restaurant_emails(&db, &r, NotificationSettings::default()).await;
+    let mut request = online(8, at(20, 0), ann());
+    request.note = Some("Anniversaire".into());
+    book_online(&db, &r.public, request, now()).await.unwrap();
+    book_online(&db, &r.public, online(2, at(19, 30), marie()), now())
+        .await
+        .unwrap();
+    create_booking(&db, &r.staff, walk_in(2, at(19, 0)), now())
+        .await
+        .unwrap();
+    deliver(&db, &inbox, now()).await;
+    inbox.take();
+
+    let friday = |h: i8| -> Timestamp { format!("2027-01-15T{h:02}:30:00Z").parse().unwrap() };
+    // 07:30 in Brussels: too early.
+    deliver(&db, &inbox, friday(6)).await;
+    assert_eq!(to_restaurant(&inbox.take()), Vec::<String>::new());
+    deliver(&db, &inbox, friday(7)).await;
+    let sent = inbox.take();
+    assert_eq!(
+        to_restaurant(&sent),
+        ["Aujourd'hui chez Chez Marie : 3 réservations, 12 personnes"]
+    );
+    let summary = &sent[0].text;
+    assert!(summary.contains("vendredi 15 janvier 2027"), "{summary}");
+    assert!(
+        summary.contains("1 demande attend votre réponse."),
+        "{summary}"
+    );
+    assert!(
+        summary.contains(
+            "Dîner\n19:00 · — · 2 personnes\n19:30 · Marie Dubois · 2 personnes\n20:00 · Ann Claes · 8 personnes · à accepter · « Anniversaire »"
+        ),
+        "{summary}"
+    );
+    // Once a day.
+    deliver(&db, &inbox, friday(8)).await;
+    assert_eq!(to_restaurant(&inbox.take()), Vec::<String>::new());
+
+    // Nothing on a day without Bookings.
+    let saturday: Timestamp = "2027-01-16T07:30:00Z".parse().unwrap();
+    deliver(&db, &inbox, saturday).await;
+    assert_eq!(to_restaurant(&inbox.take()), Vec::<String>::new());
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn only_a_confirmed_manager_chooses_where_emails_go(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    let r = restaurant(&db, SALLE).await;
+    assert_eq!(
+        notification_settings(&db, &r.staff).await.unwrap(),
+        NotificationSettings::default()
+    );
+    let elsewhere = NotificationSettings {
+        email: Some("someone@example.com".into()),
+        ..NotificationSettings::default()
+    };
+    assert!(matches!(
+        set_notification_settings(&db, &r.staff, elsewhere.clone()).await,
+        Err(SetupError::Forbidden)
+    ));
+    let unconfirmed = Actor {
+        confirmed: false,
+        ..r.manager
+    };
+    assert!(matches!(
+        set_notification_settings(&db, &unconfirmed, elsewhere.clone()).await,
+        Err(SetupError::NeedsConfirmation)
+    ));
+    let bad = NotificationSettings {
+        email: Some("not an address".into()),
+        ..NotificationSettings::default()
+    };
+    assert!(matches!(
+        set_notification_settings(&db, &r.manager, bad).await,
+        Err(SetupError::Invalid(_))
+    ));
+    set_notification_settings(&db, &r.manager, elsewhere.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        notification_settings(&db, &r.staff).await.unwrap(),
+        elsewhere
+    );
+    let logged: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'notifications.changed'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(logged, 1);
 }
