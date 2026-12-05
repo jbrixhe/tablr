@@ -199,6 +199,10 @@ pub enum BookingError {
     NotNow(Status),
     #[error("too late: please contact the Restaurant")]
     TooLateToChange,
+    /// A Guest's change to a Confirmed Booking that would need the
+    /// Restaurant's approval: the Booking stays as it was (D3).
+    #[error("this change needs the Restaurant's approval: please contact the Restaurant")]
+    NeedsApproval,
     #[error("those Tables are no longer free")]
     TablesTaken,
     #[error(transparent)]

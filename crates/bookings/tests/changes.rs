@@ -54,18 +54,18 @@ async fn a_larger_party_moves_to_a_table_that_fits_and_frees_the_old_one(pool: P
 }
 
 #[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
-async fn growing_to_the_approval_threshold_makes_it_pending(pool: PgPool) {
+async fn guests_cannot_grow_a_confirmed_booking_to_the_approval_threshold(pool: PgPool) {
+    // D3: Pending could end in a decline, losing the Booking the Guest has.
     let db = Db::from_pool(pool);
     let r = restaurant(&db, SALLE).await;
     let b = create_booking(&db, &r.public, online(4, at(19, 0), marie()), now())
         .await
         .unwrap();
-    let changed = change_booking(&db, &r.public, b.id, party(8), now())
-        .await
-        .unwrap();
-    assert_eq!(changed.status, Status::Pending);
-    assert_eq!(changed.tables.len(), 2);
-    assert!(changed.expires_at.is_some());
+    assert!(matches!(
+        change_booking(&db, &r.public, b.id, party(8), now()).await,
+        Err(BookingError::NeedsApproval)
+    ));
+    assert_eq!(booking(&db, &r.staff, b.id).await.unwrap(), b);
     // Staff making the same change keep it Confirmed.
     let s = create_booking(
         &db,
@@ -82,6 +82,50 @@ async fn growing_to_the_approval_threshold_makes_it_pending(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(changed.status, Status::Confirmed);
+    assert_eq!(changed.tables.len(), 2);
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn a_pending_booking_may_still_change(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    let r = restaurant(&db, SALLE).await;
+    let b = create_booking(&db, &r.public, online(8, at(19, 0), marie()), now())
+        .await
+        .unwrap();
+    assert_eq!(b.status, Status::Pending);
+    let smaller = change_booking(&db, &r.public, b.id, party(7), now())
+        .await
+        .unwrap();
+    assert_eq!(
+        smaller.status,
+        Status::Confirmed,
+        "below the threshold again"
+    );
+    let pending = create_booking(
+        &db,
+        &r.public,
+        NewBooking {
+            date: date(2027, 1, 16),
+            ..online(8, at(19, 0), marie())
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+    let later = change_booking(
+        &db,
+        &r.public,
+        pending.id,
+        Change {
+            arrival: Some(at(20, 0)),
+            ..Change::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(later.status, Status::Pending);
+    assert!(later.expires_at.is_some());
 }
 
 #[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
