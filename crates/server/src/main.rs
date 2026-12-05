@@ -37,7 +37,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             return Ok(());
         }
-        Some(other) => return Err(format!("unknown command {other:?}; use serve or seed").into()),
+        Some("demo") => return tablr_server::demo::run(&db).await,
+        Some(other) => {
+            return Err(format!("unknown command {other:?}; use serve, seed or demo").into());
+        }
     }
 
     tokio::spawn(end_overdue_bookings(db.clone()));

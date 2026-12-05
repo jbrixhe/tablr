@@ -1857,6 +1857,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tablr-bookings",
+ "tablr-guests",
  "tablr-platform",
  "tablr-restaurants",
  "thiserror",
