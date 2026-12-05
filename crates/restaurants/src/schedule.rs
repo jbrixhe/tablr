@@ -272,9 +272,24 @@ pub async fn add_exception(
             "a Schedule Exception ends on or after its first day".into(),
         ));
     }
-    let seatings = day_plan(seatings)?;
     let mut tx = db.begin(actor).await?;
-    let languages = restaurant_languages(&mut tx).await?;
+    let id = insert_exception(&mut tx, actor, first, last, seatings, note).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Adds the Exception within `tx`: checks it, keeps upcoming Bookings'
+/// Seatings, and records it in the Audit Log.
+async fn insert_exception(
+    tx: &mut Tx,
+    actor: &Actor,
+    first: Date,
+    last: Date,
+    seatings: Vec<Seating>,
+    note: Option<&str>,
+) -> Result<ExceptionId, SetupError> {
+    let seatings = day_plan(seatings)?;
+    let languages = restaurant_languages(tx).await?;
     for s in &seatings {
         s.name.validate("Seating name", &languages)?;
     }
@@ -288,7 +303,7 @@ pub async fn add_exception(
     .bind(first.to_string())
     .bind(last.to_string())
     .bind(note.map(str::trim).filter(|n| !n.is_empty()))
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(|e| {
         if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("23P01") {
@@ -311,19 +326,133 @@ pub async fn add_exception(
         .bind(s.starts)
         .bind(s.last_arrival)
         .bind(s.ends)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
-    guard::seatings_still_offered(&mut tx, Some((first, last)), None).await?;
+    guard::seatings_still_offered(tx, Some((first, last)), None).await?;
     audit::record(
-        &mut tx,
+        tx,
         actor,
         "schedule_exception.added",
         json!({ "exception": id, "first": first, "last": last, "seatings": seatings.len() }),
     )
     .await?;
+    Ok(id)
+}
+
+/// A Schedule Exception as set up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Exception {
+    pub id: ExceptionId,
+    pub first: Date,
+    pub last: Date,
+    /// Empty when the Restaurant is closed.
+    pub seatings: Vec<Seating>,
+    pub note: Option<String>,
+}
+
+/// The Schedule Exceptions that end on or after `from`, soonest first.
+/// Staff may see them.
+pub async fn exceptions_from(
+    db: &Db,
+    actor: &Actor,
+    from: Date,
+) -> Result<Vec<Exception>, SetupError> {
+    require_staff(actor)?;
+    let mut tx = db.begin(actor).await?;
+    let rows: Vec<(ExceptionId, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, first_day::text, last_day::text, note FROM schedule_exceptions
+         WHERE last_day >= $1::date ORDER BY first_day",
+    )
+    .bind(from.to_string())
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut found = Vec::with_capacity(rows.len());
+    for (id, first, last, note) in rows {
+        found.push(Exception {
+            id,
+            first: parse_date(&first)?,
+            last: parse_date(&last)?,
+            seatings: exception_seatings(&mut tx, id).await?,
+            note,
+        });
+    }
+    tx.commit().await?;
+    Ok(found)
+}
+
+/// Closes the Seating starting at `starts` on `date`, keeping the day's
+/// others: a one-day Schedule Exception, or a change to the one already
+/// there. Its Bookings must have been cancelled first. Staff may do this.
+pub async fn close_seating(
+    db: &Db,
+    actor: &Actor,
+    date: Date,
+    starts: Time,
+    note: Option<&str>,
+) -> Result<ExceptionId, SetupError> {
+    require_staff(actor)?;
+    let mut tx = db.begin(actor).await?;
+    let existing: Option<(ExceptionId, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, first_day::text, last_day::text, note FROM schedule_exceptions
+         WHERE $1::date BETWEEN first_day AND last_day FOR UPDATE",
+    )
+    .bind(date.to_string())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (current, kept_note) = match &existing {
+        Some((_, first, last, _)) if first != last => {
+            return Err(SetupError::Invalid(format!(
+                "{date} is part of the Schedule Exception from {first} to {last}: change that one"
+            )));
+        }
+        Some((id, _, _, note)) => (exception_seatings(&mut tx, *id).await?, note.clone()),
+        None => (
+            load_weekly(&mut tx)
+                .await?
+                .into_iter()
+                .filter(|(day, _)| *day == date.weekday())
+                .map(|(_, s)| s)
+                .collect(),
+            None,
+        ),
+    };
+    let remaining: Vec<Seating> = current
+        .iter()
+        .filter(|s| s.starts() != starts)
+        .cloned()
+        .collect();
+    if remaining.len() == current.len() {
+        return Err(SetupError::NotFound("Seating"));
+    }
+    if let Some((id, ..)) = &existing {
+        sqlx::query("DELETE FROM schedule_exceptions WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let note = note.map(str::to_owned).or(kept_note);
+    let id = insert_exception(&mut tx, actor, date, date, remaining, note.as_deref()).await?;
     tx.commit().await?;
     Ok(id)
+}
+
+async fn exception_seatings(tx: &mut Tx, id: ExceptionId) -> Result<Vec<Seating>, SetupError> {
+    let rows = sqlx::query_as::<_, (Json<Translated>, i32, i32, i32)>(
+        "SELECT name, starts, last_arrival, ends FROM exception_seatings
+         WHERE exception_id = $1 ORDER BY starts",
+    )
+    .bind(id)
+    .fetch_all(&mut **tx)
+    .await?;
+    rows.into_iter()
+        .map(|(Json(name), s, l, e)| Seating::from_minutes(name, s, l, e))
+        .collect()
+}
+
+fn parse_date(d: &str) -> Result<Date, SetupError> {
+    d.parse()
+        .map_err(|_| SetupError::Invalid("an unreadable date".into()))
 }
 
 /// Removes a Schedule Exception; the Weekly Schedule applies again.

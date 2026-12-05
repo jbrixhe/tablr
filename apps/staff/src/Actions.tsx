@@ -6,6 +6,7 @@ import {
   cancelBooking,
   cancelSeating,
   changeBooking,
+  closeSeating,
   confirmBooking,
   createBooking,
   declineBooking,
@@ -16,7 +17,14 @@ import {
 } from "./api";
 import { GuestRecordPanel, track } from "./Guests";
 import { Sheet } from "./Sheet";
-import { nowTime, pick, today, type Language, type Words } from "./i18n";
+import {
+  formatDate,
+  nowTime,
+  pick,
+  today,
+  type Language,
+  type Words,
+} from "./i18n";
 
 const ACTIVE = new Set(["unverified", "pending", "confirmed"]);
 
@@ -613,6 +621,7 @@ export function SeatingSheet({
   title,
   count,
   restaurant,
+  lang,
   w,
   onDone,
   onClose,
@@ -620,27 +629,79 @@ export function SeatingSheet({
   date: string;
   starts: string;
   title: string;
+  /** Its Bookings still to come; closing waits until they are cancelled. */
   count: number;
   restaurant: string;
+  lang: Language;
   w: Words;
   onDone: () => void;
   onClose: () => void;
 }) {
+  const [cancelled, setCancelled] = useState(count === 0);
+  const [note, setNote] = useState("");
   const { busy, run, alert } = useAction(w, onDone);
+  const cancel = useAction(w, () => setCancelled(true));
+  if (!cancelled)
+    return (
+      <Sheet title={w.cancelSeating} w={w} onClose={onClose}>
+        <p className="font-medium">{w.cancelSeatingConfirm(title, count)}</p>
+        <p className="mt-1 text-muted-foreground">{w.cancelSeatingGuests}</p>
+        <div className="mt-6 flex gap-2">
+          <Button
+            variant="destructive"
+            size="lg"
+            disabled={cancel.busy}
+            onClick={() =>
+              cancel.run(() => cancelSeating(restaurant, date, starts))
+            }
+          >
+            {w.cancelSeating}
+          </Button>
+          <Button variant="outline" size="lg" onClick={onClose}>
+            {w.keep}
+          </Button>
+        </div>
+        {cancel.alert}
+      </Sheet>
+    );
   return (
-    <Sheet title={w.cancelSeating} w={w} onClose={onClose}>
-      <p className="font-medium">{w.cancelSeatingConfirm(title, count)}</p>
-      <p className="mt-1 text-muted-foreground">{w.cancelSeatingGuests}</p>
+    <Sheet title={w.closeSeating} w={w} onClose={count > 0 ? onDone : onClose}>
+      {count > 0 && <p className="mb-2 font-medium">{w.closeToo}</p>}
+      <p className="font-medium">
+        {w.closeSeatingConfirm(title, formatDate(date, lang))}
+      </p>
+      <p className="mt-1 text-muted-foreground">{w.closeSeatingHint}</p>
+      <label className="mt-4 block">
+        <span className="mb-1 block text-sm font-medium">
+          {w.closureNote}{" "}
+          <span className="font-normal text-muted-foreground">
+            ({w.optional})
+          </span>
+        </span>
+        <input
+          className="h-11 w-full rounded-md border border-input bg-background px-3 text-base"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+      </label>
       <div className="mt-6 flex gap-2">
         <Button
           variant="destructive"
           size="lg"
           disabled={busy}
-          onClick={() => run(() => cancelSeating(restaurant, date, starts))}
+          onClick={() =>
+            run(() =>
+              closeSeating(restaurant, date, starts, note.trim() || null),
+            )
+          }
         >
-          {w.cancelSeating}
+          {w.closeSeating}
         </Button>
-        <Button variant="outline" size="lg" onClick={onClose}>
+        <Button
+          variant="outline"
+          size="lg"
+          onClick={count > 0 ? onDone : onClose}
+        >
           {w.keep}
         </Button>
       </div>

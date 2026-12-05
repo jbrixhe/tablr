@@ -462,3 +462,78 @@ async fn the_tablet_finds_a_guest_and_keeps_a_note(pool: PgPool) {
         (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid"))
     );
 }
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn the_tablet_closes_a_seating_once_its_bookings_are_cancelled(pool: PgPool) {
+    let t = tablet(pool).await;
+    let (_, day) = t
+        .call("GET", &format!("/day?date={}", t.friday), None)
+        .await;
+    let seatings = day["seatings"].as_array().unwrap().len();
+    let dinner = day["seatings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"]["en"] == "Dinner")
+        .unwrap()["starts"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, _) = t
+        .call(
+            "POST",
+            "/bookings",
+            Some(json!({ "date": t.friday, "arrival": "20:00", "party_size": 2 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let close = json!({ "date": t.friday, "starts": dinner, "note": "Privatisation" });
+    let (status, refused) = t.call("POST", "/seatings/close", Some(close.clone())).await;
+    assert_eq!(
+        (status, refused["error"].clone()),
+        (StatusCode::CONFLICT, json!("affects_bookings"))
+    );
+    t.call(
+        "POST",
+        "/seatings/cancel",
+        Some(json!({ "date": t.friday, "starts": dinner })),
+    )
+    .await;
+    let (status, closed) = t.call("POST", "/seatings/close", Some(close)).await;
+    assert_eq!(status, StatusCode::CREATED, "{closed}");
+    let (_, day) = t
+        .call("GET", &format!("/day?date={}", t.friday), None)
+        .await;
+    assert_eq!(day["seatings"].as_array().unwrap().len(), seatings - 1);
+
+    let (_, listed) = t.call("GET", "/closures", None).await;
+    let closure = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["first"] == t.friday.as_str())
+        .unwrap();
+    assert_eq!(closure["note"], "Privatisation");
+    assert_eq!(closure["seatings"].as_array().unwrap().len(), seatings - 1);
+
+    let id = closure["id"].as_str().unwrap();
+    let (status, _) = t.call("DELETE", &format!("/closures/{id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, day) = t
+        .call("GET", &format!("/day?date={}", t.friday), None)
+        .await;
+    assert_eq!(day["seatings"].as_array().unwrap().len(), seatings);
+
+    // A week's holiday, from the tablet too.
+    let (status, _) = t
+        .call(
+            "POST",
+            "/closures",
+            Some(json!({ "first": "2027-08-01", "last": "2027-08-07", "note": "Congés" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, day) = t.call("GET", "/day?date=2027-08-04", None).await;
+    assert_eq!(day["seatings"], json!([]));
+}

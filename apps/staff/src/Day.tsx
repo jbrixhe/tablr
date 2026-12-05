@@ -8,6 +8,7 @@ import {
 import { Button } from "@tablr/ui/components/button";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { BookingSheet, NewBookingSheet, SeatingSheet } from "./Actions";
+import { ClosuresSheet } from "./Closures";
 import { GuestsSheet } from "./Guests";
 import { ApiError, day as fetchDay, type Day, type StaffBooking } from "./api";
 import {
@@ -55,7 +56,8 @@ type Open =
   | { kind: "new" }
   | { kind: "walk-in" }
   | { kind: "seating"; starts: string; title: string; count: number }
-  | { kind: "guests" };
+  | { kind: "guests" }
+  | { kind: "closures" };
 
 /** What the Seatings need to show their Bookings. */
 type View = {
@@ -93,10 +95,13 @@ export function DayView({
   useWakeLock();
 
   const close = useCallback(() => setOpen(null), []);
-  const done = () => {
-    setOpen(null);
+  const reload = () => {
     ownChange.current = true;
     setReloads((n) => n + 1);
+  };
+  const done = () => {
+    setOpen(null);
+    reload();
   };
 
   useEffect(() => {
@@ -179,6 +184,12 @@ export function DayView({
           )}
           <Button variant="outline" onClick={() => setOpen({ kind: "guests" })}>
             {w.guests}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setOpen({ kind: "closures" })}
+          >
+            {w.closures}
           </Button>
           {switcher}
           {onLogOut && (
@@ -281,6 +292,15 @@ export function DayView({
           onClose={close}
         />
       )}
+      {open?.kind === "closures" && (
+        <ClosuresSheet
+          restaurant={restaurant}
+          lang={lang}
+          w={w}
+          onChanged={reload}
+          onClose={close}
+        />
+      )}
       {open?.kind === "seating" && (
         <SeatingSheet
           date={date}
@@ -288,6 +308,7 @@ export function DayView({
           title={open.title}
           count={open.count}
           restaurant={restaurant}
+          lang={lang}
           w={w}
           onDone={done}
           onClose={close}
@@ -398,14 +419,14 @@ function SeatingSection({
           </ul>
         </details>
       )}
-      {starts && active.length > 0 && (
+      {starts && (
         <div className="mt-1 text-right">
           <Button
             variant="ghost"
             className="text-muted-foreground"
             onClick={() => view.onCancelSeating(starts, title, active.length)}
           >
-            {w.cancelSeating}
+            {active.length > 0 ? w.cancelSeating : w.closeSeating}
           </Button>
         </div>
       )}
