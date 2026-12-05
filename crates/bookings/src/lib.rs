@@ -11,7 +11,7 @@ use jiff::{
     tz::TimeZone,
 };
 use serde::Serialize;
-use tablr_availability::{Channel, Hold, Offer, Refusal, Request, availability};
+use tablr_availability::{Assignment, Channel, Hold, Offer, Refusal, Request, availability};
 use tablr_guests::{Details, GuestError, GuestId, find_or_create};
 use tablr_platform::{
     actor::{Actor, Who},
@@ -26,6 +26,7 @@ use tablr_restaurants::{
     text::Translated,
 };
 
+pub mod changes;
 pub mod lifecycle;
 
 id!(
@@ -169,6 +170,7 @@ pub struct Booking {
     pub seating: BookedSeating,
     pub arrival_at: Timestamp,
     pub party_size: i32,
+    pub requested_area: Option<AreaId>,
     /// Empty for a party too large for any Table, until Staff give it some.
     pub tables: Vec<TableId>,
     pub combination: Option<CombinationId>,
@@ -245,10 +247,7 @@ pub async fn create_booking(
     new: NewBooking,
     now: Timestamp,
 ) -> Result<Booking, BookingError> {
-    let channel = match actor.who {
-        Who::Public => Channel::Guest,
-        Who::Member { .. } | Who::PairedDevice(_) => Channel::Staff,
-    };
+    let channel = channel_of(actor);
     let mut tx = db.begin(actor).await?;
 
     // Bookings of one Restaurant and day are made one at a time, so the
@@ -257,46 +256,24 @@ pub async fn create_booking(
     lock_day(&mut tx, new.date).await?;
 
     let restaurant = load_restaurant(&mut tx).await?;
-    let tz = TimeZone::get(&restaurant.time_zone)
-        .map_err(|_| BookingError::Invalid("the Restaurant's time zone is unknown".into()))?;
     let language = match new.language {
         Some(l) if restaurant.languages.contains(&l) => l,
         Some(l) => return Err(BookingError::Invalid(format!("{l:?} is not offered"))),
         None => restaurant.languages[0].clone(),
     };
-    let rules = rules::load(&mut tx).await?;
-    let layout = load_layout(&mut tx).await?;
-    let seatings = load_seatings_on(&mut tx, new.date).await?;
-    let holds = active_holds(&mut tx, &seatings).await?;
-
-    let request = Request {
-        party_size: new.party_size,
-        area: new.requested_area,
-        channel,
-        now: now.to_zoned_datetime(tz.clone()),
-    };
-    let options = availability(&layout, &rules, &seatings, &holds, &request)?;
-
-    // The arrival, as an instant: a time before 06:00 is the next morning.
-    let day = if new.arrival.hour() < 6 {
-        new.date
-            .tomorrow()
-            .map_err(|_| BookingError::NoSuchArrival)?
-    } else {
-        new.date
-    };
-    let arrival_at = tz
-        .to_ambiguous_timestamp(day.to_datetime(new.arrival))
-        .compatible()
-        .map_err(|_| BookingError::NoSuchArrival)?;
-    let chosen = options
-        .into_iter()
-        .find(|o| match channel {
-            Channel::Guest => o.arrival_times.contains(&arrival_at),
-            // Staff may enter any time in the Seating, e.g. a walk-in at 19:07.
-            Channel::Staff => o.seating.starts <= arrival_at && arrival_at < o.seating.ends,
-        })
-        .ok_or(BookingError::NoSuchArrival)?;
+    let place = find_place(
+        &mut tx,
+        &Wanted {
+            channel,
+            date: new.date,
+            arrival: new.arrival,
+            party_size: new.party_size,
+            area: new.requested_area,
+        },
+        None,
+        now,
+    )
+    .await?;
 
     let guest = match (channel, &new.guest) {
         (Channel::Guest, None) => {
@@ -317,30 +294,9 @@ pub async fn create_booking(
         }
     };
 
-    let seating = BookedSeating::from(&chosen.seating);
-    let (status, assignment) = match (chosen.offer, channel) {
-        (Offer::Full, _) => return Err(BookingError::Full),
-        (Offer::OnRequest, Channel::Guest) => (Status::Pending, None),
-        (Offer::OnRequest, Channel::Staff) => (Status::Confirmed, None),
-        (Offer::Tables { assignment, .. }, Channel::Staff) => (Status::Confirmed, Some(assignment)),
-        (Offer::Tables { assignment, .. }, Channel::Guest) if new.source == Source::AiAssistant => {
-            (Status::Unverified, Some(assignment))
-        }
-        (
-            Offer::Tables {
-                assignment,
-                needs_approval,
-            },
-            Channel::Guest,
-        ) => {
-            let status = if needs_approval {
-                Status::Pending
-            } else {
-                Status::Confirmed
-            };
-            (status, Some(assignment))
-        }
-    };
+    let ai = channel == Channel::Guest && new.source == Source::AiAssistant;
+    let (status, assignment) = settle(place.offer, channel, ai)?;
+    let seating = place.seating;
     let expires_at = match status {
         Status::Unverified => Some(now + UNVERIFIED_FOR),
         Status::Pending => Some(lifecycle::pending_deadline(now, seating.starts)),
@@ -377,7 +333,7 @@ pub async fn create_booking(
     .bind(seating.date.to_string())
     .bind(seating.starts.to_string())
     .bind(seating.ends.to_string())
-    .bind(arrival_at.to_string())
+    .bind(place.arrival_at.to_string())
     .bind(new.party_size)
     .bind(new.requested_area)
     .bind(assignment.as_ref().and_then(|a| a.combination))
@@ -394,7 +350,141 @@ pub async fn create_booking(
         .as_ref()
         .map(|a| a.tables.clone())
         .unwrap_or_default();
-    for table in &tables {
+    hold(&mut tx, id, &tables, &seating).await?;
+    tx.commit().await?;
+
+    Ok(Booking {
+        id,
+        status,
+        guest,
+        seating,
+        arrival_at: place.arrival_at,
+        party_size: new.party_size,
+        requested_area: new.requested_area,
+        tables,
+        combination: assignment.and_then(|a| a.combination),
+        expires_at,
+        outcome: None,
+    })
+}
+
+fn channel_of(actor: &Actor) -> Channel {
+    match actor.who {
+        Who::Public => Channel::Guest,
+        Who::Member { .. } | Who::PairedDevice(_) => Channel::Staff,
+    }
+}
+
+/// What a Booking asks for.
+pub(crate) struct Wanted {
+    pub channel: Channel,
+    pub date: Date,
+    /// Wall clock; before 06:00 is the next morning.
+    pub arrival: Time,
+    pub party_size: i32,
+    pub area: Option<AreaId>,
+}
+
+/// Where a Booking would go: its Seating, arrival and what the Seating offers.
+pub(crate) struct Place {
+    pub seating: BookedSeating,
+    pub arrival_at: Timestamp,
+    pub offer: Offer,
+}
+
+/// Runs the availability engine for `wanted`, ignoring the holds of
+/// `except` (a Booking being changed), and picks the Seating that takes the
+/// arrival: for Guests one of its offered arrival times, for Staff any time
+/// in it. The caller holds the day's lock.
+pub(crate) async fn find_place(
+    tx: &mut Tx,
+    wanted: &Wanted,
+    except: Option<BookingId>,
+    now: Timestamp,
+) -> Result<Place, BookingError> {
+    let restaurant = load_restaurant(tx).await?;
+    let tz = TimeZone::get(&restaurant.time_zone)
+        .map_err(|_| BookingError::Invalid("the Restaurant's time zone is unknown".into()))?;
+    let rules = rules::load(tx).await?;
+    let layout = load_layout(tx).await?;
+    let seatings = load_seatings_on(tx, wanted.date).await?;
+    let holds = active_holds(tx, &seatings, except).await?;
+    let request = Request {
+        party_size: wanted.party_size,
+        area: wanted.area,
+        channel: wanted.channel,
+        now: now.to_zoned_datetime(tz.clone()),
+    };
+    let options = availability(&layout, &rules, &seatings, &holds, &request)?;
+
+    let day = if wanted.arrival.hour() < 6 {
+        wanted
+            .date
+            .tomorrow()
+            .map_err(|_| BookingError::NoSuchArrival)?
+    } else {
+        wanted.date
+    };
+    let arrival_at = tz
+        .to_ambiguous_timestamp(day.to_datetime(wanted.arrival))
+        .compatible()
+        .map_err(|_| BookingError::NoSuchArrival)?;
+    let chosen = options
+        .into_iter()
+        .find(|o| match wanted.channel {
+            Channel::Guest => o.arrival_times.contains(&arrival_at),
+            // Staff may enter any time in the Seating, e.g. a walk-in at 19:07.
+            Channel::Staff => o.seating.starts <= arrival_at && arrival_at < o.seating.ends,
+        })
+        .ok_or(BookingError::NoSuchArrival)?;
+    Ok(Place {
+        seating: BookedSeating::from(&chosen.seating),
+        arrival_at,
+        offer: chosen.offer,
+    })
+}
+
+/// The status a Booking gets from what its Seating offers: Staff Bookings
+/// are Confirmed; a Guest's is Pending from the Approval Threshold or when
+/// too large for any Table (Q71), Unverified from an AI Assistant.
+pub(crate) fn settle(
+    offer: Offer,
+    channel: Channel,
+    ai_assistant: bool,
+) -> Result<(Status, Option<Assignment>), BookingError> {
+    Ok(match (offer, channel) {
+        (Offer::Full, _) => return Err(BookingError::Full),
+        (Offer::OnRequest, Channel::Guest) => (Status::Pending, None),
+        (Offer::OnRequest, Channel::Staff) => (Status::Confirmed, None),
+        (Offer::Tables { assignment, .. }, Channel::Staff) => (Status::Confirmed, Some(assignment)),
+        (Offer::Tables { assignment, .. }, Channel::Guest) if ai_assistant => {
+            (Status::Unverified, Some(assignment))
+        }
+        (
+            Offer::Tables {
+                assignment,
+                needs_approval,
+            },
+            Channel::Guest,
+        ) => {
+            let status = if needs_approval {
+                Status::Pending
+            } else {
+                Status::Confirmed
+            };
+            (status, Some(assignment))
+        }
+    })
+}
+
+/// Holds `tables` for the Booking's whole Seating.
+pub(crate) async fn hold(
+    tx: &mut Tx,
+    id: BookingId,
+    tables: &[TableId],
+    seating: &BookedSeating,
+) -> Result<(), sqlx::Error> {
+    for table in tables {
         sqlx::query(
             "INSERT INTO booking_holds (restaurant_id, booking_id, table_id, hold_period)
              VALUES (current_restaurant_id(), $1, $2,
@@ -404,23 +494,10 @@ pub async fn create_booking(
         .bind(table)
         .bind(seating.starts.to_string())
         .bind(seating.ends.to_string())
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
-    tx.commit().await?;
-
-    Ok(Booking {
-        id,
-        status,
-        guest,
-        seating,
-        arrival_at,
-        party_size: new.party_size,
-        tables,
-        combination: assignment.and_then(|a| a.combination),
-        expires_at,
-        outcome: None,
-    })
+    Ok(())
 }
 
 /// Changes to one Restaurant's Bookings for one day happen one at a time, so
@@ -442,8 +519,12 @@ fn from_micros(us: i64) -> Result<Timestamp, BookingError> {
         .map_err(|_| BookingError::Invalid("a time outside jiff's range".into()))
 }
 
-/// The active holds overlapping the given Seatings.
-async fn active_holds(tx: &mut Tx, seatings: &[SeatingOn]) -> Result<Vec<Hold>, BookingError> {
+/// The active holds overlapping the given Seatings, but those of `except`.
+async fn active_holds(
+    tx: &mut Tx,
+    seatings: &[SeatingOn],
+    except: Option<BookingId>,
+) -> Result<Vec<Hold>, BookingError> {
     let (Some(from), Some(until)) = (
         seatings.iter().map(|s| s.starts).min(),
         seatings.iter().map(|s| s.ends).max(),
@@ -455,10 +536,12 @@ async fn active_holds(tx: &mut Tx, seatings: &[SeatingOn]) -> Result<Vec<Hold>, 
                 (extract(epoch FROM lower(hold_period)) * 1000000)::int8,
                 (extract(epoch FROM upper(hold_period)) * 1000000)::int8
          FROM booking_holds
-         WHERE active AND hold_period && tstzrange($1::timestamptz, $2::timestamptz, '[)')",
+         WHERE active AND hold_period && tstzrange($1::timestamptz, $2::timestamptz, '[)')
+           AND booking_id IS DISTINCT FROM $3",
     )
     .bind(from.to_string())
     .bind(until.to_string())
+    .bind(except)
     .fetch_all(&mut **tx)
     .await?;
     rows.into_iter()
