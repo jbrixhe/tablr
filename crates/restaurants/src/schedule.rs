@@ -20,7 +20,7 @@ use tablr_platform::{
     id,
 };
 
-use crate::{SetupError, text::Translated};
+use crate::{SetupError, guard, text::Translated};
 
 id!(
     /// A Schedule Exception.
@@ -241,6 +241,9 @@ pub async fn set_weekly_seatings(
         .execute(&mut *tx)
         .await?;
     }
+    // Upcoming Bookings on this weekday must keep their Seating.
+    guard::seatings_still_offered(&mut tx, None, Some(i16::from(day.to_monday_one_offset())))
+        .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -304,6 +307,7 @@ pub async fn add_exception(
         .execute(&mut *tx)
         .await?;
     }
+    guard::seatings_still_offered(&mut tx, Some((first, last)), None).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -312,14 +316,21 @@ pub async fn add_exception(
 pub async fn remove_exception(db: &Db, actor: &Actor, id: ExceptionId) -> Result<(), SetupError> {
     require_staff(actor)?;
     let mut tx = db.begin(actor).await?;
-    let removed = sqlx::query("DELETE FROM schedule_exceptions WHERE id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-    if removed == 0 {
-        return Err(SetupError::NotFound("Schedule Exception"));
-    }
+    let range: Option<(String, String)> = sqlx::query_as(
+        "DELETE FROM schedule_exceptions WHERE id = $1
+         RETURNING first_day::text, last_day::text",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (first, last) = range.ok_or(SetupError::NotFound("Schedule Exception"))?;
+    let parse = |d: String| {
+        d.parse::<Date>()
+            .map_err(|_| SetupError::Invalid("an unreadable date".into()))
+    };
+    // The Weekly Schedule applies again: Bookings made for the Exception's
+    // Seatings must find them there.
+    guard::seatings_still_offered(&mut tx, Some((parse(first)?, parse(last)?)), None).await?;
     tx.commit().await?;
     Ok(())
 }

@@ -75,17 +75,25 @@ impl Db {
 }
 
 /// Tables with a `restaurant_id` column that lack Row-Level Security or the
-/// `restaurant_isolation` policy. Must always be empty (checked in tests).
+/// `restaurant_isolation` policy, and views with one that would read past it
+/// (not `security_invoker`). Must always be empty (checked in tests).
 pub async fn unisolated_tables(db: &Db) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT c.relname::text
          FROM pg_class c
          JOIN pg_namespace n ON n.oid = c.relnamespace
          JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'restaurant_id' AND NOT a.attisdropped
-         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
-           AND (NOT c.relrowsecurity
-                OR NOT EXISTS (SELECT 1 FROM pg_policy p
-                               WHERE p.polrelid = c.oid AND p.polname = 'restaurant_isolation'))
+         WHERE n.nspname = 'public'
+           AND (
+             -- A table without the isolation policy.
+             (c.relkind IN ('r', 'p')
+              AND (NOT c.relrowsecurity
+                   OR NOT EXISTS (SELECT 1 FROM pg_policy p
+                                  WHERE p.polrelid = c.oid AND p.polname = 'restaurant_isolation')))
+             -- A view that reads its tables as its owner, past their policies.
+             OR (c.relkind = 'v'
+                 AND NOT coalesce('security_invoker=true' = ANY (c.reloptions), false))
+           )
          ORDER BY 1",
     )
     .fetch_all(&db.pool)

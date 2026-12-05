@@ -8,7 +8,7 @@ use tablr_platform::{
     id,
 };
 
-use crate::{SetupError, text::Translated};
+use crate::{SetupError, guard, text::Translated};
 
 id!(
     /// An Area.
@@ -227,15 +227,17 @@ pub async fn add_combination(
     }
 
     let mut tx = db.begin(actor).await?;
-    let areas: Vec<AreaId> =
-        sqlx::query_scalar("SELECT DISTINCT area_id FROM tables WHERE id = ANY($1)")
+    let areas: Vec<AreaId> = sqlx::query_scalar(
+        "SELECT DISTINCT area_id FROM tables WHERE id = ANY($1) AND removed_at IS NULL",
+    )
+    .bind(&members)
+    .fetch_all(&mut *tx)
+    .await?;
+    let found: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM tables WHERE id = ANY($1) AND removed_at IS NULL")
             .bind(&members)
-            .fetch_all(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
-    let found: i64 = sqlx::query_scalar("SELECT count(*) FROM tables WHERE id = ANY($1)")
-        .bind(&members)
-        .fetch_one(&mut *tx)
-        .await?;
     if found != members.len() as i64 {
         return Err(SetupError::NotFound("Table"));
     }
@@ -299,7 +301,8 @@ pub async fn load_layout(tx: &mut Tx) -> Result<Layout, SetupError> {
     .collect();
 
     let tables = sqlx::query_as::<_, (TableId, AreaId, String, i32, i32)>(
-        "SELECT id, area_id, name, min_party_size, max_party_size FROM tables ORDER BY name",
+        "SELECT id, area_id, name, min_party_size, max_party_size FROM tables
+         WHERE removed_at IS NULL ORDER BY name",
     )
     .fetch_all(&mut **tx)
     .await?
@@ -318,6 +321,7 @@ pub async fn load_layout(tx: &mut Tx) -> Result<Layout, SetupError> {
                 array_agg(m.table_id ORDER BY m.table_id)
          FROM table_combinations c
          JOIN table_combination_members m ON m.combination_id = c.id
+         WHERE c.removed_at IS NULL
          GROUP BY c.id
          ORDER BY c.name",
         )
@@ -338,6 +342,85 @@ pub async fn load_layout(tx: &mut Tx) -> Result<Layout, SetupError> {
         tables,
         combinations,
     })
+}
+
+/// Removes a Table, and the Table Combinations it is part of. Refused while
+/// an upcoming Booking holds it. Managers only.
+pub async fn remove_table(db: &Db, actor: &Actor, id: TableId) -> Result<(), SetupError> {
+    require_manager(actor)?;
+    let mut tx = db.begin(actor).await?;
+    let removed =
+        sqlx::query("UPDATE tables SET removed_at = now() WHERE id = $1 AND removed_at IS NULL")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+    if removed == 0 {
+        return Err(SetupError::NotFound("Table"));
+    }
+    sqlx::query(
+        "UPDATE table_combinations SET removed_at = now()
+         WHERE removed_at IS NULL
+           AND id IN (SELECT combination_id FROM table_combination_members WHERE table_id = $1)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    guard::tables_still_fit(&mut tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Changes the Party Sizes a Table seats. Refused if an upcoming Booking on
+/// it alone would no longer fit. Managers only.
+pub async fn set_table_party_sizes(
+    db: &Db,
+    actor: &Actor,
+    id: TableId,
+    party_sizes: PartySizes,
+) -> Result<(), SetupError> {
+    require_manager(actor)?;
+    let mut tx = db.begin(actor).await?;
+    let changed = sqlx::query(
+        "UPDATE tables SET min_party_size = $2, max_party_size = $3
+         WHERE id = $1 AND removed_at IS NULL",
+    )
+    .bind(id)
+    .bind(party_sizes.min)
+    .bind(party_sizes.max)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Err(SetupError::NotFound("Table"));
+    }
+    guard::tables_still_fit(&mut tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Removes a Table Combination. Refused while an upcoming Booking uses it.
+/// Managers only.
+pub async fn remove_combination(
+    db: &Db,
+    actor: &Actor,
+    id: CombinationId,
+) -> Result<(), SetupError> {
+    require_manager(actor)?;
+    let mut tx = db.begin(actor).await?;
+    let removed = sqlx::query(
+        "UPDATE table_combinations SET removed_at = now() WHERE id = $1 AND removed_at IS NULL",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if removed == 0 {
+        return Err(SetupError::NotFound("Table Combination"));
+    }
+    guard::tables_still_fit(&mut tx).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 fn require_manager(actor: &Actor) -> Result<(), SetupError> {

@@ -186,3 +186,20 @@ async fn the_guard_catches_a_forgotten_table(pool: PgPool) {
     tx.commit().await.unwrap();
     assert_eq!(unisolated_tables(&db).await.unwrap(), ["notes"]);
 }
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn a_view_that_reads_past_isolation_is_reported(pool: PgPool) {
+    let db = Db::from_pool(pool.clone());
+    sqlx::query("CREATE VIEW leaky AS SELECT id AS restaurant_id, name FROM restaurants")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE VIEW careful WITH (security_invoker = true) AS
+         SELECT id AS restaurant_id, name FROM restaurants",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unisolated_tables(&db).await.unwrap(), ["leaky"]);
+}
