@@ -17,6 +17,25 @@ pub struct Config {
     /// `TABLR_OIDC_ISSUER` and `TABLR_OIDC_CLIENT_ID`, both or neither:
     /// without them nobody can log in.
     pub oidc: Option<Oidc>,
+    /// `TABLR_RAUTHY_URL` and `TABLR_RAUTHY_API_KEY` (`name$secret`), both or
+    /// neither: Rauthy's admin API, to create accounts for invited people.
+    pub rauthy_admin: Option<RauthyAdmin>,
+}
+
+/// Rauthy's admin API. Its key never shows in `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RauthyAdmin {
+    pub url: String,
+    pub api_key: String,
+}
+
+impl std::fmt::Debug for RauthyAdmin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RauthyAdmin")
+            .field("url", &self.url)
+            .field("api_key", &"<redacted>")
+            .finish()
+    }
 }
 
 /// Where Rauthy is, and Tablr's client id there.
@@ -116,12 +135,23 @@ impl Config {
             (None, Some(_)) => return Err(ConfigError::Missing("TABLR_OIDC_ISSUER")),
         };
 
+        let rauthy_admin = match (
+            lookup("TABLR_RAUTHY_URL").filter(|v| !v.is_empty()),
+            lookup("TABLR_RAUTHY_API_KEY").filter(|v| !v.is_empty()),
+        ) {
+            (Some(url), Some(api_key)) => Some(RauthyAdmin { url, api_key }),
+            (None, None) => None,
+            (Some(_), None) => return Err(ConfigError::Missing("TABLR_RAUTHY_API_KEY")),
+            (None, Some(_)) => return Err(ConfigError::Missing("TABLR_RAUTHY_URL")),
+        };
+
         Ok(Self {
             database_url,
             listen_addr,
             log_format,
             public_url,
             oidc,
+            rauthy_admin,
         })
     }
 }
@@ -153,6 +183,7 @@ mod tests {
                 log_format: LogFormat::Json,
                 public_url: "http://localhost:8000".into(),
                 oidc: None,
+                rauthy_admin: None,
             })
         );
     }
@@ -224,8 +255,17 @@ mod tests {
     }
 
     #[test]
-    fn never_prints_the_database_password() {
-        let printed = format!("{:?}", config(&[]).unwrap());
+    fn never_prints_the_database_password_or_the_api_key() {
+        let printed = format!(
+            "{:?}",
+            config(&[
+                ("TABLR_RAUTHY_URL", "http://localhost:8080/auth/v1/"),
+                ("TABLR_RAUTHY_API_KEY", "tablr$k3ysecret"),
+            ])
+            .unwrap()
+        );
         assert!(!printed.contains("s3cret"), "{printed}");
+        assert!(!printed.contains("k3ysecret"), "{printed}");
+        assert!(printed.contains("localhost:8080"), "{printed}");
     }
 }

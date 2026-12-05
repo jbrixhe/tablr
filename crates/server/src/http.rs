@@ -30,6 +30,9 @@ pub struct AppState {
     pub db: Db,
     /// `None` when logins are not configured.
     pub auth: Option<crate::auth::Auth>,
+    /// `None` when Tablr cannot create Rauthy accounts (invitations then
+    /// need the account made by hand).
+    pub accounts: Option<tablr_identity::accounts::RauthyAccounts>,
 }
 
 /// The whole application: API routes, the OpenAPI document and request logging.
@@ -129,6 +132,7 @@ mod tests {
         AppState {
             db: Db::from_pool(db),
             auth: None,
+            accounts: None,
         }
     }
 
@@ -156,6 +160,7 @@ mod tests {
                 AppState {
                     db: Db::from_pool(pool),
                     auth: None,
+                    accounts: None,
                 },
                 "/health"
             )

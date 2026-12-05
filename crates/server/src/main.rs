@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use tablr_identity::{
+    accounts::RauthyAccounts,
     login::{Oidc, OidcConfig},
     sessions,
 };
@@ -66,10 +67,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    let accounts = match &config.rauthy_admin {
+        Some(admin) => Some(RauthyAccounts::new(&admin.url, &admin.api_key)?),
+        None => {
+            tracing::warn!("TABLR_RAUTHY_URL is not set: invitations will not create accounts");
+            None
+        }
+    };
+
     let listener = TcpListener::bind(config.listen_addr).await?;
     tracing::info!(addr = %config.listen_addr, "listening");
 
-    axum::serve(listener, http::app(AppState { db, auth }))
+    axum::serve(listener, http::app(AppState { db, auth, accounts }))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 

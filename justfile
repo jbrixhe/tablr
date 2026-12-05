@@ -21,9 +21,25 @@ db:
 db-stop:
     pg_ctl stop
 
-# Run the API server (http://127.0.0.1:8000/health)
+# Run the API server (http://127.0.0.1:8000/health), with logins if `just auth` ran
 run:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -f dev/rauthy/local/tablr.env ]; then set -a; . dev/rauthy/local/tablr.env; set +a; fi
     cargo run -p tablr-server
+
+# Start Rauthy for logins (http://localhost:8080/auth/v1/) and Mailcrab for its emails (http://localhost:1080)
+auth:
+    dev/rauthy/setup.sh
+    docker compose -f dev/rauthy/compose.yaml up -d --wait
+
+# Stop Rauthy and Mailcrab (their data stays)
+auth-stop:
+    docker compose -f dev/rauthy/compose.yaml down
+
+# Print the local Agency admin login for Rauthy
+auth-admin:
+    @echo "agency@tablr.test / $(sed -n 's/^password_plain = "\(.*\)"/\1/p' dev/rauthy/local/config.toml)"
 
 # Create the pilot-like demo Restaurant (idempotent)
 seed:

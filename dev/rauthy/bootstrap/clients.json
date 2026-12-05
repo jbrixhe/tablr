@@ -1,0 +1,21 @@
+[
+  {
+    "id": "tablr",
+    "name": "Tablr",
+    "secret": null,
+    "redirect_uris": ["http://localhost:8000/auth/callback"],
+    "post_logout_redirect_uris": ["http://localhost:8000/"],
+    "allowed_origins": ["http://localhost:8000"],
+    "enabled": true,
+    "flows_enabled": ["authorization_code"],
+    "access_token_alg": "EdDSA",
+    "id_token_alg": "EdDSA",
+    "auth_code_lifetime": 60,
+    "access_token_lifetime": 300,
+    "scopes": ["openid", "profile", "email"],
+    "default_scopes": ["openid", "profile", "email"],
+    "challenges": ["S256"],
+    "force_mfa": false,
+    "client_uri": "http://localhost:8000"
+  }
+]
