@@ -14,7 +14,7 @@ use tablr_platform::{
     db::{Db, Tx},
 };
 use tablr_restaurants::{
-    layout::{CombinationId, TableId, load_layout},
+    layout::{AreaId, CombinationId, TableId, load_layout},
     rules,
     text::Translated,
 };
@@ -234,7 +234,7 @@ pub(crate) fn pending_deadline(now: Timestamp, seating_starts: Timestamp) -> Tim
         .max(now + PENDING_AT_LEAST)
 }
 
-fn require_staff(actor: &Actor) -> Result<(), BookingError> {
+pub(crate) fn require_staff(actor: &Actor) -> Result<(), BookingError> {
     match actor.who {
         Who::Member { .. } | Who::PairedDevice(_) => Ok(()),
         Who::Public => Err(BookingError::Forbidden),
@@ -243,7 +243,11 @@ fn require_staff(actor: &Actor) -> Result<(), BookingError> {
 
 /// A transaction holding the lock on the Booking's day, so changes to holds
 /// never race with new Bookings for the same Tables.
-async fn begin_locked(db: &Db, actor: &Actor, id: BookingId) -> Result<Tx, BookingError> {
+pub(crate) async fn begin_locked(
+    db: &Db,
+    actor: &Actor,
+    id: BookingId,
+) -> Result<Tx, BookingError> {
     let mut tx = db.begin(actor).await?;
     let date: Option<String> =
         sqlx::query_scalar("SELECT seating_date::text FROM bookings WHERE id = $1")
@@ -261,6 +265,7 @@ async fn begin_locked(db: &Db, actor: &Actor, id: BookingId) -> Result<Tx, Booki
 type Row = (
     String,
     Option<GuestId>,
+    Option<AreaId>,
     Json<Translated>,
     String,
     i64,
@@ -273,9 +278,13 @@ type Row = (
 );
 
 /// The Booking with its Tables (held or freed), optionally locking its row.
-async fn load(tx: &mut Tx, id: BookingId, for_update: bool) -> Result<Booking, BookingError> {
+pub(crate) async fn load(
+    tx: &mut Tx,
+    id: BookingId,
+    for_update: bool,
+) -> Result<Booking, BookingError> {
     let row: Option<Row> = sqlx::query_as(&format!(
-        "SELECT status, guest_id, seating_name, seating_date::text,
+        "SELECT status, guest_id, requested_area_id, seating_name, seating_date::text,
                 (extract(epoch FROM seating_starts) * 1000000)::int8,
                 (extract(epoch FROM seating_ends) * 1000000)::int8,
                 (extract(epoch FROM arrival_at) * 1000000)::int8,
@@ -291,6 +300,7 @@ async fn load(tx: &mut Tx, id: BookingId, for_update: bool) -> Result<Booking, B
     let (
         status,
         guest,
+        requested_area,
         Json(name),
         date,
         starts,
@@ -321,6 +331,7 @@ async fn load(tx: &mut Tx, id: BookingId, for_update: bool) -> Result<Booking, B
         },
         arrival_at: from_micros(arrival)?,
         party_size,
+        requested_area,
         tables,
         combination,
         expires_at: expires.map(from_micros).transpose()?,
@@ -330,7 +341,7 @@ async fn load(tx: &mut Tx, id: BookingId, for_update: bool) -> Result<Booking, B
     })
 }
 
-async fn set_status(
+pub(crate) async fn set_status(
     tx: &mut Tx,
     id: BookingId,
     status: Status,
@@ -403,14 +414,14 @@ async fn give_tables(tx: &mut Tx, b: &Booking, tables: &[TableId]) -> Result<(),
 }
 
 /// A hold refused because the Table is held by another Booking.
-fn taken(e: sqlx::Error) -> BookingError {
+pub(crate) fn taken(e: sqlx::Error) -> BookingError {
     match BookingError::from(e) {
         BookingError::Full => BookingError::TablesTaken,
         other => other,
     }
 }
 
-async fn finish(mut tx: Tx, id: BookingId) -> Result<Booking, BookingError> {
+pub(crate) async fn finish(mut tx: Tx, id: BookingId) -> Result<Booking, BookingError> {
     let b = load(&mut tx, id, false).await?;
     tx.commit().await?;
     Ok(b)

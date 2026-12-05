@@ -214,3 +214,12 @@ Still open:
 | The domain name itself | M0 (production skeleton)            |
 | Licence for the code   | Before anything is published        |
 | Pilot Restaurant       | Pilot cut, ideally chosen during M1 |
+
+## Decisions to review
+
+Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each can be reversed at a milestone checkpoint.
+
+- **D1 (M2, changes):** a changed Booking keeps its Tables when it stays in the same Seating and they still seat the party (in the Requested Area, if any); otherwise it gets the smallest fit again.
+- **D2 (M2, changes):** an Unverified Booking cannot be changed until the Guest confirms it by email.
+- **D3 (M2, changes):** a Guest's Confirmed Booking that grows to the Approval Threshold becomes Pending with its new Tables held; if Staff decline it, the Booking ends: it does not go back to its earlier size.
+- **D4 (M2, changes):** when only the date changes, the wall-clock arrival time is kept (19:30 on Friday becomes 19:30 on Saturday).
