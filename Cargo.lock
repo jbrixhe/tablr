@@ -1816,6 +1816,17 @@ dependencies = [
 [[package]]
 name = "tablr-identity"
 version = "0.1.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tablr-platform",
+ "tablr-restaurants",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
 
 [[package]]
 name = "tablr-notifications"
@@ -1826,6 +1837,7 @@ name = "tablr-platform"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "sqlx",
  "tokio",
  "tracing",

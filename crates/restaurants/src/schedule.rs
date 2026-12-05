@@ -381,7 +381,7 @@ pub async fn load_seatings_on(tx: &mut Tx, date: Date) -> Result<Vec<SeatingOn>,
 
 fn require_staff(actor: &Actor) -> Result<(), SetupError> {
     match actor.who {
-        Who::Member { .. } | Who::PairedDevice(_) => Ok(()),
+        Who::Member { .. } | Who::PairedDevice(_) | Who::Agency { .. } => Ok(()),
         Who::Public => Err(SetupError::Forbidden),
     }
 }
