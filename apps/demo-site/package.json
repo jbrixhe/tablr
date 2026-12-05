@@ -1,0 +1,15 @@
+{
+  "name": "@tablr/demo-site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A Restaurant's website, as the Agency builds them, for trying the Booking Widget. Needs a running Tablr: just demo-site.",
+  "scripts": {
+    "dev": "astro dev",
+    "site": "astro build"
+  },
+  "dependencies": {
+    "@tablr/astro": "workspace:*",
+    "astro": "^7.4.14"
+  }
+}

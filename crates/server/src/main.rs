@@ -60,6 +60,31 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             tablr_server::admin::agency(&db, accounts.as_ref(), email, name).await?;
             return Ok(());
         }
+        Some("site-hook") => {
+            let [restaurant, url] = &args[..] else {
+                return Err(
+                    "usage: tablr-server site-hook <restaurant id> <https://… deploy hook | off>"
+                        .into(),
+                );
+            };
+            let restaurant = tablr_platform::actor::RestaurantId(restaurant.parse()?);
+            let url = (url != "off").then_some(url.as_str());
+            if url
+                .is_some_and(|u| !(u.starts_with("https://") || u.starts_with("http://localhost")))
+            {
+                return Err("the deploy hook must start with https://".into());
+            }
+            tablr_server::rebuild::set_hook(&db, restaurant, url).await?;
+            println!(
+                "{}",
+                if url.is_some() {
+                    "deploy hook set: the next change rebuilds the website"
+                } else {
+                    "deploy hook removed"
+                }
+            );
+            return Ok(());
+        }
         Some("invite") => {
             let (restaurant, email, name, role, language) = match &args[..] {
                 [r, e, n, role] => (r, e, n, role, "fr"),
@@ -89,6 +114,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     tokio::spawn(end_overdue_bookings(db.clone()));
     tokio::spawn(purge_expired_sessions(db.clone()));
+    tokio::spawn(rebuild_websites(db.clone()));
 
     let auth = match &config.oidc {
         Some(oidc) => Some(Auth {
@@ -145,6 +171,32 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Every minute, ends Unverified Bookings the Guest did not confirm and
 /// Pending Bookings Staff did not answer, freeing their Tables.
+/// Every minute, calls the deploy hooks of Restaurant websites whose content
+/// changed and has settled.
+async fn rebuild_websites(db: Db) {
+    let http = match reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(15))
+        .build()
+    {
+        Ok(http) => http,
+        Err(error) => {
+            tracing::error!(%error, "no HTTP client: websites will not be rebuilt");
+            return;
+        }
+    };
+    let mut every_minute = tokio::time::interval(Duration::from_secs(60));
+    every_minute.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every_minute.tick().await;
+        if let Err(error) =
+            tablr_server::rebuild::rebuild_due(&db, &http, jiff::Timestamp::now()).await
+        {
+            tracing::error!(%error, "could not rebuild websites");
+        }
+    }
+}
+
 async fn end_overdue_bookings(db: Db) {
     let job = Privileged::Job {
         name: "end overdue bookings",

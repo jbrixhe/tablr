@@ -8,6 +8,7 @@ pub mod demo;
 pub mod http;
 pub mod people;
 pub mod public;
+pub mod rebuild;
 pub mod seed;
 pub mod site;
 pub mod telemetry;

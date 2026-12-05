@@ -12,6 +12,7 @@ just db         # start a local PostgreSQL (socket only, data in .data/)
 just auth       # start Rauthy (logins) and Mailcrab (its emails, http://localhost:1080)
 just run        # start the API server on http://127.0.0.1:8000
 just widget     # the Booking Widget on a test page, http://localhost:5173
+just demo-site  # a Restaurant's Astro website with the widget, http://localhost:4321
 just seed       # create the pilot-like demo Restaurant (idempotent)
 just demo       # book, change and cancel against it (the M2 demo)
 just check      # run everything CI runs (tests need `just db`)

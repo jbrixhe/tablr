@@ -2896,6 +2896,7 @@ dependencies = [
  "http-body-util",
  "jiff 1.1.0",
  "openidconnect",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",

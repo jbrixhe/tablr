@@ -56,6 +56,10 @@ utoipa-axum = "0.2"
 http-body-util = "0.1"
 proptest = "1"
 openidconnect = "4"
+# The features openidconnect already uses: one build of reqwest.
+reqwest = { version = "0.12", default-features = false, features = [
+  "rustls-tls",
+] }
 sha2 = "0.10"
 getrandom = "0.3"
 base64 = "0.22"
