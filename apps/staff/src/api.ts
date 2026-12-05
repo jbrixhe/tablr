@@ -135,3 +135,81 @@ export function logOut(): Promise<void> {
 export function day(restaurant: string, date: string): Promise<Day> {
   return call("GET", `/api/restaurants/${restaurant}/day?date=${date}`);
 }
+
+export type NewStaffBooking = {
+  date: string;
+  arrival: string;
+  party_size: number;
+  name?: string;
+  phone?: string;
+  email?: string;
+  note?: string;
+};
+
+export type BookingChange = {
+  date?: string;
+  arrival?: string;
+  party_size?: number;
+};
+
+const bookings = (restaurant: string) =>
+  `/api/restaurants/${restaurant}/bookings`;
+
+/** Books by phone, or records a walk-in (no details). */
+export function createBooking(
+  restaurant: string,
+  b: NewStaffBooking,
+): Promise<StaffBooking> {
+  return call("POST", bookings(restaurant), b);
+}
+
+export function changeBooking(
+  restaurant: string,
+  id: string,
+  change: BookingChange,
+): Promise<StaffBooking> {
+  return call("PATCH", `${bookings(restaurant)}/${id}`, change);
+}
+
+export function moveTables(
+  restaurant: string,
+  id: string,
+  tables: string[],
+): Promise<StaffBooking> {
+  return call("PUT", `${bookings(restaurant)}/${id}/tables`, { tables });
+}
+
+/** Accepts a Pending Booking; `tables` only for one that has none yet. */
+export function confirmBooking(
+  restaurant: string,
+  id: string,
+  tables?: string[],
+): Promise<StaffBooking> {
+  return call(
+    "POST",
+    `${bookings(restaurant)}/${id}/confirm`,
+    tables ? { tables } : {},
+  );
+}
+
+export function declineBooking(
+  restaurant: string,
+  id: string,
+): Promise<StaffBooking> {
+  return call("POST", `${bookings(restaurant)}/${id}/decline`);
+}
+
+export function cancelBooking(
+  restaurant: string,
+  id: string,
+): Promise<StaffBooking> {
+  return call("POST", `${bookings(restaurant)}/${id}/cancel`);
+}
+
+export function setOutcome(
+  restaurant: string,
+  id: string,
+  outcome: "arrived" | "no_show" | null,
+): Promise<StaffBooking> {
+  return call("PUT", `${bookings(restaurant)}/${id}/outcome`, { outcome });
+}

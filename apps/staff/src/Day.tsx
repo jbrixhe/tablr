@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button } from "@tablr/ui/components/button";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { BookingSheet, NewBookingSheet } from "./Actions";
 import { day as fetchDay, type Day, type StaffBooking } from "./api";
 import {
   addDays,
@@ -38,6 +39,18 @@ export function DayView({
   const [date, setDate] = useState(dateInAddress);
   const [loaded, setLoaded] = useState<{ date: string; day: Day } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [reloads, setReloads] = useState(0);
+  const [open, setOpen] = useState<
+    | { kind: "booking"; id: string }
+    | { kind: "new" }
+    | { kind: "walk-in" }
+    | null
+  >(null);
+  const close = useCallback(() => setOpen(null), []);
+  const done = () => {
+    setOpen(null);
+    setReloads((n) => n + 1);
+  };
 
   useEffect(() => {
     const url = new URL(location.href);
@@ -59,7 +72,7 @@ export function DayView({
       current = false;
       clearInterval(timer);
     };
-  }, [restaurant, date]);
+  }, [restaurant, date, reloads]);
 
   const day = loaded?.date === date ? loaded.day : null;
 
@@ -107,6 +120,25 @@ export function DayView({
             </Button>
           )}
         </nav>
+        <div className="mx-auto flex max-w-3xl gap-2 px-4 pb-3">
+          <Button
+            size="lg"
+            className="h-11 flex-1 text-base"
+            onClick={() => setOpen({ kind: "new" })}
+          >
+            <Plus /> {w.newBooking}
+          </Button>
+          {date === today() && (
+            <Button
+              size="lg"
+              variant="secondary"
+              className="h-11 flex-1 text-base"
+              onClick={() => setOpen({ kind: "walk-in" })}
+            >
+              {w.walkInButton}
+            </Button>
+          )}
+        </div>
       </header>
       <main className="mx-auto max-w-3xl space-y-6 px-4 py-6">
         {failed && (
@@ -120,14 +152,51 @@ export function DayView({
         {!day ? (
           !failed && <p className="text-muted-foreground">{w.loading}</p>
         ) : (
-          <Seatings day={day} lang={lang} />
+          <Seatings
+            day={day}
+            lang={lang}
+            onOpen={(b) => setOpen({ kind: "booking", id: b.id })}
+          />
         )}
       </main>
+      {open && open.kind !== "booking" && (
+        <NewBookingSheet
+          date={date}
+          walkIn={open.kind === "walk-in"}
+          restaurant={restaurant}
+          w={w}
+          onDone={done}
+          onClose={close}
+        />
+      )}
+      {open?.kind === "booking" && day && selected(day, open.id) && (
+        <BookingSheet
+          booking={selected(day, open.id)!}
+          day={day}
+          restaurant={restaurant}
+          lang={lang}
+          w={w}
+          onDone={done}
+          onClose={close}
+        />
+      )}
     </div>
   );
 }
 
-function Seatings({ day, lang }: { day: Day; lang: Language }) {
+function selected(day: Day, id: string): StaffBooking | undefined {
+  return day.bookings.find((b) => b.id === id);
+}
+
+function Seatings({
+  day,
+  lang,
+  onOpen,
+}: {
+  day: Day;
+  lang: Language;
+  onOpen: (b: StaffBooking) => void;
+}) {
   const w = words[lang];
   const tableNames = new Map(day.tables.map((t) => [t.id, t.name]));
   const starts = new Set(day.seatings.map((s) => s.starts));
@@ -144,6 +213,7 @@ function Seatings({ day, lang }: { day: Day; lang: Language }) {
           bookings={day.bookings.filter((b) => b.seating_starts === s.starts)}
           tableNames={tableNames}
           w={w}
+          onOpen={onOpen}
         />
       ))}
       {outside.length > 0 && (
@@ -152,6 +222,7 @@ function Seatings({ day, lang }: { day: Day; lang: Language }) {
           bookings={outside}
           tableNames={tableNames}
           w={w}
+          onOpen={onOpen}
         />
       )}
     </>
@@ -163,11 +234,13 @@ function SeatingSection({
   bookings,
   tableNames,
   w,
+  onOpen,
 }: {
   title: string;
   bookings: StaffBooking[];
   tableNames: Map<string, string>;
   w: Words;
+  onOpen: (b: StaffBooking) => void;
 }) {
   const active = bookings.filter((b) => ACTIVE.has(b.status));
   const ended = bookings.filter((b) => !ACTIVE.has(b.status));
@@ -187,7 +260,13 @@ function SeatingSection({
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-xl bg-background shadow-sm">
           {active.map((b) => (
-            <BookingRow key={b.id} b={b} tableNames={tableNames} w={w} />
+            <BookingRow
+              key={b.id}
+              b={b}
+              tableNames={tableNames}
+              w={w}
+              onOpen={onOpen}
+            />
           ))}
         </ul>
       )}
@@ -198,7 +277,13 @@ function SeatingSection({
           </summary>
           <ul className="divide-y divide-border overflow-hidden rounded-xl bg-background opacity-70">
             {ended.map((b) => (
-              <BookingRow key={b.id} b={b} tableNames={tableNames} w={w} />
+              <BookingRow
+                key={b.id}
+                b={b}
+                tableNames={tableNames}
+                w={w}
+                onOpen={onOpen}
+              />
             ))}
           </ul>
         </details>
@@ -217,51 +302,55 @@ function BookingRow({
   b,
   tableNames,
   w,
+  onOpen,
 }: {
   b: StaffBooking;
   tableNames: Map<string, string>;
   w: Words;
+  onOpen: (b: StaffBooking) => void;
 }) {
   const tables = b.tables.map((t) => tableNames.get(t) ?? "?").join(" + ");
   return (
-    <li
-      className="flex gap-4 p-4"
-      aria-label={`${b.arrival} ${b.name ?? w.walkIn}`}
-    >
-      <div className="w-14 shrink-0 text-lg font-semibold tabular-nums">
-        {b.arrival}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-3">
-          <span className="font-medium">{b.name ?? w.walkIn}</span>
-          <span className="text-muted-foreground">
-            {w.people(b.party_size)}
-          </span>
-          <span className="text-muted-foreground">{tables || w.noTable}</span>
+    <li aria-label={`${b.arrival} ${b.name ?? w.walkIn}`}>
+      <button
+        type="button"
+        className="flex w-full gap-4 p-4 text-left hover:bg-muted/50"
+        onClick={() => onOpen(b)}
+      >
+        <div className="w-14 shrink-0 text-lg font-semibold tabular-nums">
+          {b.arrival}
         </div>
-        <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
-          <span
-            className={`rounded px-1.5 py-0.5 ${BADGE[b.status] ?? "bg-muted"}`}
-          >
-            {w.status[b.status]}
-          </span>
-          {b.outcome && (
-            <span className="rounded bg-muted px-1.5 py-0.5">
-              {b.outcome === "arrived" ? w.arrived : w.noShow}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-3">
+            <span className="font-medium">{b.name ?? w.walkIn}</span>
+            <span className="text-muted-foreground">
+              {w.people(b.party_size)}
             </span>
-          )}
-          <span className="text-muted-foreground">{w.channel[b.channel]}</span>
-          {b.phone && (
-            <a
-              className="text-muted-foreground underline"
-              href={`tel:${b.phone}`}
+            <span className="text-muted-foreground">{tables || w.noTable}</span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+            <span
+              className={`rounded px-1.5 py-0.5 ${BADGE[b.status] ?? "bg-muted"}`}
             >
-              {b.phone}
-            </a>
+              {w.status[b.status]}
+            </span>
+            {b.outcome && (
+              <span className="rounded bg-muted px-1.5 py-0.5">
+                {b.outcome === "arrived" ? w.arrived : w.noShow}
+              </span>
+            )}
+            <span className="text-muted-foreground">
+              {w.channel[b.channel]}
+            </span>
+            {b.phone && (
+              <span className="text-muted-foreground">{b.phone}</span>
+            )}
+          </div>
+          {b.note && (
+            <p className="mt-1 text-sm whitespace-pre-line">{b.note}</p>
           )}
         </div>
-        {b.note && <p className="mt-1 text-sm whitespace-pre-line">{b.note}</p>}
-      </div>
+      </button>
     </li>
   );
 }

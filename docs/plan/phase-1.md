@@ -157,6 +157,8 @@ Done so far: the Staff API for service (6a): the day's Seatings, Tables and Book
 
 The Staff app (6b) is served at `/`: a person logs in, or a tablet is paired with a code (`tablr-server pair <restaurant> <name>` for now); a Restaurant switcher for people in several; the day view per Seating with covers, Tables, status, channel, phone and note, read again every 30 seconds.
 
+The booking actions (6c): a Booking by phone and a walk-in seated now; tapping a Booking to accept or decline it, mark Arrived or No-show, move it to other Tables (free ones only, enough seats), change it, or cancel it after asking; a party too large for any Table is accepted at the Tables Staff choose.
+
 **Demo:** a full evening of service simulated on a tablet.
 
 ### M7: AI Assistants and Directory
@@ -280,3 +282,4 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D47 (M5, morning summary):** sent once a day between 08:00 and 11:00 Restaurant time, listing the day's Confirmed and Pending Bookings by Seating with their notes; nothing on a day without Bookings.
 - **D48 (M6, moving Tables):** Staff may move a Booking to any free Tables that together seat the party, including for a Booking already seated; the Guest is not emailed, since where they sit is the Restaurant's business. The day view shows each Booking's Guest as the Restaurant knows them.
 - **D49 (M6, Staff app):** the Staff app speaks French and English for now (the person's language, or the tablet's); Dutch and German follow with the Guest-facing words' translations. A tablet remembers its Restaurant in the browser, and the day it shows is the tablet's own date. The Agency pairs the pilot's tablet from the command line until the Manager screens (later in M6) let a Manager do it.
+- **D50 (M6, actions on a Booking):** Arrived and No-show are offered once the Seating has started; a walk-in is offered on today only, arriving now; cancelling asks once more and says the Guest is emailed when they have an address. A Booking taken by phone gets the Restaurant's first language for its emails until the form offers a choice.
