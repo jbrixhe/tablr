@@ -10,7 +10,7 @@ use tablr_bookings::{
     Booking, BookingError, NewBooking, Source,
     changes::{Change, change_booking},
     create_booking,
-    lifecycle::{cancel, confirm},
+    lifecycle::cancel,
 };
 use tablr_guests::Details;
 use tablr_platform::{
@@ -82,26 +82,25 @@ pub async fn run(db: &Db) -> Result<(), Box<dyn std::error::Error>> {
     .await;
     step("Guest changes to 4 at 20:00", grown, &tables, &brussels)?;
 
-    let group = change_booking(
-        db,
-        &public,
-        booked.id,
-        Change {
-            party_size: Some(9),
-            ..Change::default()
-        },
-        now,
-    )
-    .await;
-    let group = step(
-        "Guest changes to 9 (Approval Threshold 8)",
-        group,
+    let nine = Change {
+        party_size: Some(9),
+        ..Change::default()
+    };
+    let asked = change_booking(db, &public, booked.id, nine.clone(), now).await;
+    // Refused on purpose: a Guest cannot make a Confirmed Booking need approval.
+    let _ = step(
+        "Guest asks for 9 (Approval Threshold 8)",
+        asked,
+        &tables,
+        &brussels,
+    );
+    let by_phone = change_booking(db, &staff, booked.id, nine, now).await;
+    step(
+        "Staff change it to 9 by phone",
+        by_phone,
         &tables,
         &brussels,
     )?;
-
-    let confirmed = confirm(db, &staff, group.id, None, now).await;
-    step("Staff confirm it", confirmed, &tables, &brussels)?;
 
     let cancelled = cancel(db, &public, booked.id, now).await;
     step("Guest cancels", cancelled, &tables, &brussels)?;

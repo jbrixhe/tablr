@@ -5,7 +5,9 @@
 //! keeps its Tables when it stays in the same Seating and they still seat the
 //! party; otherwise it gets the smallest fit again. Guests change their own
 //! Booking until the Seating starts or the Change Cutoff; Staff any time
-//! before an outcome. A refused change leaves the Booking as it was.
+//! before an outcome. A Guest cannot turn a Confirmed Booking into a Pending
+//! one: such a change is for the Restaurant to make (D3). A refused change
+//! leaves the Booking as it was.
 
 use jiff::{
     Timestamp,
@@ -112,6 +114,10 @@ pub async fn change_booking(
         None => place.offer,
     };
     let (status, assignment) = settle(offer, channel, false)?;
+    if b.status == Status::Confirmed && status == Status::Pending {
+        // Pending could end in a decline, losing the Booking the Guest has.
+        return Err(BookingError::NeedsApproval);
+    }
     let expires_at =
         (status == Status::Pending).then(|| pending_deadline(now, place.seating.starts));
 

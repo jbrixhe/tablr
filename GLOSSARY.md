@@ -75,7 +75,7 @@ An Unverified Booking the Guest did not confirm in time. Its Tables are free aga
 _Avoid_: Lapsed booking, timed-out booking
 
 **Approval Threshold**:
-The Party Size from which a Restaurant requires Staff approval, so that a new Booking starts as a Pending Booking. A party too large for any Table or Table Combination always starts as a Pending Booking.
+The Party Size from which a Restaurant requires Staff approval, so that a new Booking starts as a Pending Booking. A party too large for any Table or Table Combination always starts as a Pending Booking. A Guest cannot change a Confirmed Booking so that it would need approval; they contact the Restaurant.
 _Avoid_: Large group limit, manual approval size
 
 **Largest Online Party**:
