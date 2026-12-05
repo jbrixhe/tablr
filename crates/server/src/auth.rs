@@ -38,6 +38,9 @@ pub struct Auth {
     pub oidc: Oidc,
     /// `Secure` cookies: Tablr is served over HTTPS.
     pub secure_cookies: bool,
+    /// Tablr's own origin, e.g. `https://app.example.be`: browsers sending a
+    /// change from anywhere else are refused.
+    pub origin: String,
 }
 
 pub fn routes() -> OpenApiRouter<AppState> {

@@ -37,14 +37,20 @@ pub struct AppState {
 
 /// The whole application: API routes, the OpenAPI document and request logging.
 pub fn app(state: AppState) -> Router {
+    let state_for_origin = state.clone();
     let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(health))
         .merge(crate::auth::routes())
+        .merge(crate::people::routes())
         .with_state(state)
         .split_for_parts();
 
     router
         .route("/openapi.json", get(move || async move { Json(api) }))
+        .layer(axum::middleware::from_fn_with_state(
+            state_for_origin,
+            same_origin,
+        ))
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(request_span)
@@ -55,6 +61,44 @@ pub fn app(state: AppState) -> Router {
         )
         .layer(PropagateRequestIdLayer::new(REQUEST_ID))
         .layer(SetRequestIdLayer::new(REQUEST_ID, MakeRequestUuid))
+}
+
+/// Refuses changes (anything but GET, HEAD and OPTIONS) that a browser sends
+/// from another site, so a page elsewhere cannot use a logged-in person's
+/// cookies (CSRF). `SameSite=Lax` cookies already stop most of it; this is the
+/// second lock. Requests without browser headers (e.g. curl) pass.
+async fn same_origin(
+    State(state): State<AppState>,
+    request: Request,
+    next: axum::middleware::Next,
+) -> Response<axum::body::Body> {
+    use axum::{http::Method, response::IntoResponse};
+    let safe = matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    );
+    let headers = request.headers();
+    let cross_site = headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v == "cross-site");
+    let foreign_origin = match (headers.get("origin"), &state.auth) {
+        (Some(origin), Some(auth)) => origin.to_str().ok() != Some(auth.origin.as_str()),
+        (Some(_), None) => false,
+        (None, _) => false,
+    };
+    if !safe && (cross_site || foreign_origin) {
+        tracing::warn!("cross-site change refused");
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": "cross_site",
+                "message": "changes must come from Tablr itself",
+            })),
+        )
+            .into_response();
+    }
+    next.run(request).await
 }
 
 /// The span for one request. Only the route pattern is recorded: the raw URI can

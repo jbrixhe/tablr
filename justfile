@@ -45,6 +45,20 @@ auth-admin:
 seed:
     cargo run -p tablr-server -- seed
 
+# Make someone an Agency person, e.g. just agency agency@tablr.test "Agence"
+agency email name:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -f dev/rauthy/local/tablr.env ]; then set -a; . dev/rauthy/local/tablr.env; set +a; fi
+    cargo run -q -p tablr-server -- agency "{{email}}" "{{name}}"
+
+# Invite someone, e.g. just invite "Restaurant Démo" marie@chezmarie.test Marie manager
+invite restaurant email name role language="fr":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -f dev/rauthy/local/tablr.env ]; then set -a; . dev/rauthy/local/tablr.env; set +a; fi
+    cargo run -q -p tablr-server -- invite "{{restaurant}}" "{{email}}" "{{name}}" "{{role}}" "{{language}}"
+
 # Book, change and cancel against the demo Restaurant (the M2 demo)
 demo:
     cargo run -q -p tablr-server -- demo

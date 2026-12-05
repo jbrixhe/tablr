@@ -1,9 +1,11 @@
 //! Tablr API server: configuration, logging and HTTP wiring. Domain modules are
 //! separate crates under `crates/` (see ADR 0004).
 
+pub mod admin;
 pub mod auth;
 pub mod config;
 pub mod demo;
 pub mod http;
+pub mod people;
 pub mod seed;
 pub mod telemetry;
