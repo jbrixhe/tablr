@@ -165,6 +165,8 @@ Guest records (6e): Staff find a Guest by name, email or phone number; a Guest's
 
 Closures (6f): Staff close a Seating from the day view once its Bookings are cancelled, close a run of days ahead (holidays), see the closures to come and reopen them, from a phone or the tablet.
 
+Settings (6g): Managers open Settings from the day view: booking rules, and the Weekly Schedule day by day (Seating names in each of the Restaurant's languages). Changes are Sensitive Actions: without a recent confirmation the forms ask for one first; a change refused because it lapsed meanwhile is kept and offered again on return.
+
 **Demo:** a full evening of service simulated on a tablet: `tablr-server evening [date]` fills the demo Restaurant's dinner (online, by phone, an AI Assistant, a party of 10 to accept, notes), then the tablet runs it.
 
 ### M7: AI Assistants and Directory
@@ -293,3 +295,4 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D52 (M6, during service):** "New" marks Bookings that appear while the day is shown, except in the read that follows a change made on that tablet, until opened. Cancelling a Seating does not close it to new Bookings; closing stays a Manager setting.
 - **D53 (M6, Guest records):** Staff and Paired Devices see and correct Guest records and notes (not a Sensitive Action; exporting and deleting Guests are, in M8); the Audit Log records which fields changed, not their values. A Guest's cancellations count only those they made themselves. The English Staff app says "people" for the sum of Party Sizes (the glossary avoids "covers"); the French keeps the trade's "couverts".
 - **D54 (M6, closures):** Closing a Seating or days is open to Staff and Paired Devices, as Schedule Exceptions already were (M1): it is how a service is called off on the night. Closing a single Seating writes a one-day Exception keeping the day's other Seatings; a day inside a longer Exception is changed there instead. Closing waits until the Bookings are cancelled (cancelling tells the Guests); it never cancels them itself.
+- **D55 (M6, Manager settings):** Settings live in the Staff app for Managers and the Agency (not Staff, not Paired Devices, which may still read the rules and Weekly Schedule). Confirmation is asked up front when it is not recent, rather than at the first save; a lapsed confirmation keeps the unsaved change in the browser session (not on the server) and restores it on return. The Weekly Schedule is edited one day at a time, as the setup library already replaces a day's Seatings whole. Remaining settings follow: Layout and Profile (6h), Memberships, Paired Devices and the Audit Log (6i).

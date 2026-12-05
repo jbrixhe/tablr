@@ -1,5 +1,7 @@
 //! The Restaurant's setup over HTTP, for the Staff app's settings: closures
-//! (Schedule Exceptions) for every Staff member and Paired Device. Times
+//! (Schedule Exceptions) for every Staff member and Paired Device; booking
+//! rules and the Weekly Schedule for Managers, as Sensitive Actions (a
+//! `confirmation_required` refusal sends them to `/auth/confirm`). Times
 //! are the Restaurant's wall clock, as `19:30`.
 
 use axum::{
@@ -8,10 +10,14 @@ use axum::{
     http::StatusCode,
 };
 use jiff::Timestamp;
+use jiff::civil::Weekday;
 use serde::{Deserialize, Serialize};
 use tablr_restaurants::{
+    layout::restaurant,
+    rules::{BookingRules, booking_rules, set_booking_rules},
     schedule::{
         ExceptionId, Seating, add_exception, close_seating, exceptions_from, remove_exception,
+        set_weekly_seatings, weekly_schedule,
     },
     text::Translated,
 };
@@ -29,6 +35,119 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(closures, add_closure))
         .routes(routes!(reopen))
         .routes(routes!(close_one_seating))
+        .routes(routes!(rules, change_rules))
+        .routes(routes!(schedule))
+        .routes(routes!(change_day))
+}
+
+/// The booking rules.
+#[utoipa::path(get, path = "/api/restaurants/{restaurant}/rules", tag = "setup",
+    params(("restaurant" = String, Path)),
+    responses((status = 200, body = Object)))]
+async fn rules(
+    State(state): State<AppState>,
+    InRestaurant(actor): InRestaurant,
+) -> Result<Json<BookingRules>, ApiError> {
+    Ok(Json(booking_rules(&state.db, &actor).await?))
+}
+
+/// Replaces the booking rules. A Sensitive Action.
+#[utoipa::path(put, path = "/api/restaurants/{restaurant}/rules", tag = "setup",
+    params(("restaurant" = String, Path)), request_body = Object,
+    responses((status = 200, body = Object), (status = 403, body = ErrorBody),
+        (status = 422, body = ErrorBody)))]
+async fn change_rules(
+    State(state): State<AppState>,
+    InRestaurant(actor): InRestaurant,
+    Json(body): Json<BookingRules>,
+) -> Result<Json<BookingRules>, ApiError> {
+    set_booking_rules(&state.db, &actor, body).await?;
+    Ok(Json(booking_rules(&state.db, &actor).await?))
+}
+
+#[derive(Serialize, ToSchema)]
+struct WeekDay {
+    /// 1 is Monday, 7 Sunday.
+    weekday: i8,
+    seatings: Vec<SeatingTimes>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct Schedule {
+    /// The languages Seating names are given in; the first is required.
+    languages: Vec<String>,
+    /// All seven days, Monday first; a day without Seatings is closed.
+    days: Vec<WeekDay>,
+}
+
+/// The Weekly Schedule.
+#[utoipa::path(get, path = "/api/restaurants/{restaurant}/schedule", tag = "setup",
+    params(("restaurant" = String, Path)),
+    responses((status = 200, body = Schedule)))]
+async fn schedule(
+    State(state): State<AppState>,
+    InRestaurant(actor): InRestaurant,
+) -> Result<Json<Schedule>, ApiError> {
+    let languages = restaurant(&state.db, &actor).await?.languages;
+    let weekly = weekly_schedule(&state.db, &actor).await?;
+    let days = (1..=7)
+        .map(|n| WeekDay {
+            weekday: n,
+            seatings: weekly
+                .iter()
+                .filter(|(d, _)| d.to_monday_one_offset() == n)
+                .map(|(_, s)| seating_times(s))
+                .collect(),
+        })
+        .collect();
+    Ok(Json(Schedule { languages, days }))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct SeatingInput {
+    #[schema(value_type = Object)]
+    name: Translated,
+    starts: String,
+    /// Default: 90 minutes before the end.
+    last_arrival: Option<String>,
+    /// At or before the start means the next day.
+    ends: String,
+}
+
+#[derive(Deserialize)]
+struct DayPath {
+    #[allow(dead_code)]
+    restaurant: String,
+    weekday: i8,
+}
+
+/// Replaces one day's Seatings in the Weekly Schedule. A Sensitive Action;
+/// refused (`affects_bookings`) when upcoming Bookings would lose their
+/// Seating.
+#[utoipa::path(put, path = "/api/restaurants/{restaurant}/schedule/{weekday}", tag = "setup",
+    params(("restaurant" = String, Path), ("weekday" = i8, Path)),
+    request_body = Vec<SeatingInput>,
+    responses((status = 200, body = Schedule), (status = 403, body = ErrorBody),
+        (status = 409, body = ErrorBody), (status = 422, body = ErrorBody)))]
+async fn change_day(
+    State(state): State<AppState>,
+    InRestaurant(actor): InRestaurant,
+    Path(p): Path<DayPath>,
+    Json(body): Json<Vec<SeatingInput>>,
+) -> Result<Json<Schedule>, ApiError> {
+    let day = Weekday::from_monday_one_offset(p.weekday)
+        .map_err(|_| ApiError::BadRequest("the weekday is 1 (Monday) to 7 (Sunday)".into()))?;
+    let mut seatings = Vec::with_capacity(body.len());
+    for s in body {
+        seatings.push(Seating::new(
+            s.name,
+            parse_time(&s.starts)?,
+            s.last_arrival.as_deref().map(parse_time).transpose()?,
+            parse_time(&s.ends)?,
+        )?);
+    }
+    set_weekly_seatings(&state.db, &actor, day, seatings).await?;
+    schedule(State(state), InRestaurant(actor)).await
 }
 
 #[derive(Serialize, ToSchema)]

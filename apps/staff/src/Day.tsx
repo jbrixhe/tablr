@@ -74,11 +74,14 @@ export function DayView({
   lang,
   restaurant,
   switcher,
+  onSettings,
   onLogOut,
 }: {
   lang: Language;
   restaurant: string;
   switcher?: ReactNode;
+  /** A Manager opens the settings. */
+  onSettings?: () => void;
   onLogOut?: () => void;
 }) {
   const w = words[lang];
@@ -191,6 +194,11 @@ export function DayView({
           >
             {w.closures}
           </Button>
+          {onSettings && (
+            <Button variant="outline" onClick={onSettings}>
+              {w.settings}
+            </Button>
+          )}
           {switcher}
           {onLogOut && (
             <Button variant="ghost" onClick={onLogOut}>
