@@ -110,6 +110,13 @@ pub(crate) async fn record(
     .bind(by.as_str())
     .execute(&mut **tx)
     .await?;
+    if event == Event::Cancelled {
+        sqlx::query("UPDATE bookings SET cancelled_by = $2 WHERE id = $1")
+            .bind(id)
+            .bind(by.as_str())
+            .execute(&mut **tx)
+            .await?;
+    }
     Ok(())
 }
 

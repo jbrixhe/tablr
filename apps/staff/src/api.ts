@@ -34,6 +34,19 @@ export type StaffBooking = {
   channel: "online" | "ai_assistant" | "staff";
   language: string;
   expires_at: string | null;
+  /** None for a walk-in without details. */
+  guest: GuestBrief | null;
+};
+
+/** What Staff want to know about a Guest at a glance. */
+export type GuestBrief = {
+  id: string;
+  /** The name in the Guest's record, which may differ from the one given. */
+  name: string;
+  note: string | null;
+  /** Earlier Bookings marked Arrived. */
+  visits: number;
+  no_shows: number;
 };
 
 export type Day = {
@@ -224,4 +237,60 @@ export function cancelSeating(
     date,
     starts,
   });
+}
+
+export type Guest = {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  note: string | null;
+  visits: number;
+  no_shows: number;
+  cancellations: number;
+  last_visit: string | null;
+};
+
+export type GuestRecord = {
+  guest: Guest;
+  language: string | null;
+  /** Newest first. */
+  history: {
+    id: string;
+    date: string;
+    arrival: string;
+    party_size: number;
+    status: Status;
+    outcome: "arrived" | "no_show" | null;
+    channel: StaffBooking["channel"];
+  }[];
+};
+
+export type GuestChange = {
+  name: string;
+  email: string | null;
+  phone: string | null;
+  note: string | null;
+};
+
+const guests = (restaurant: string) => `/api/restaurants/${restaurant}/guests`;
+
+/** Guests whose name, email or phone contains `q`; the latest when empty. */
+export function searchGuests(restaurant: string, q: string): Promise<Guest[]> {
+  return call("GET", `${guests(restaurant)}?q=${encodeURIComponent(q)}`);
+}
+
+export function guestRecord(
+  restaurant: string,
+  id: string,
+): Promise<GuestRecord> {
+  return call("GET", `${guests(restaurant)}/${id}`);
+}
+
+export function changeGuest(
+  restaurant: string,
+  id: string,
+  change: GuestChange,
+): Promise<GuestRecord> {
+  return call("PATCH", `${guests(restaurant)}/${id}`, change);
 }

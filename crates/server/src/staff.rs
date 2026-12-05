@@ -16,8 +16,9 @@ use tablr_bookings::{
     create_booking,
     day::{DayBooking, bookings_on, day_booking},
     lifecycle::{cancel, cancel_seating, confirm, decline, move_tables, record_outcome},
+    records::{GuestRecord, GuestSummary, GuestUpdate, guest_record, search_guests, update_guest},
 };
-use tablr_guests::Details;
+use tablr_guests::{Details, GuestId};
 use tablr_platform::actor::Actor;
 use tablr_restaurants::{
     layout::{AreaId, TableId, layout},
@@ -44,6 +45,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(cancel_booking))
         .routes(routes!(set_outcome))
         .routes(routes!(close_seating))
+        .routes(routes!(find_guests))
+        .routes(routes!(guest, change_guest))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -119,6 +122,20 @@ struct StaffBooking {
     /// Unverified or Pending: when it ends on its own.
     #[schema(value_type = Option<String>)]
     expires_at: Option<Timestamp>,
+    /// The Guest it belongs to; none for a walk-in without details.
+    guest: Option<GuestBriefView>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GuestBriefView {
+    #[schema(value_type = String)]
+    id: GuestId,
+    /// The name in the Guest's record, which may differ from the one given.
+    name: String,
+    note: Option<String>,
+    /// Earlier Bookings marked Arrived.
+    visits: i64,
+    no_shows: i64,
 }
 
 fn status_name(s: Status) -> &'static str {
@@ -154,6 +171,13 @@ fn staff_view(d: DayBooking, tz: &TimeZone) -> StaffBooking {
         channel: d.channel,
         language: d.language,
         expires_at: b.expires_at,
+        guest: d.guest.map(|g| GuestBriefView {
+            id: g.id,
+            name: g.name,
+            note: g.note,
+            visits: g.visits,
+            no_shows: g.no_shows,
+        }),
     }
 }
 
@@ -449,4 +473,151 @@ async fn close_seating(
     Ok(Json(Closed {
         cancelled: ids.len(),
     }))
+}
+
+#[derive(Deserialize, IntoParams)]
+struct GuestQuery {
+    /// Part of a name, email address or phone number; empty for the latest.
+    #[serde(default)]
+    q: String,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GuestView {
+    #[schema(value_type = String)]
+    id: GuestId,
+    name: String,
+    email: Option<String>,
+    phone: Option<String>,
+    note: Option<String>,
+    visits: i64,
+    no_shows: i64,
+    cancellations: i64,
+    last_visit: Option<String>,
+}
+
+impl From<GuestSummary> for GuestView {
+    fn from(g: GuestSummary) -> Self {
+        Self {
+            id: g.id,
+            name: g.name,
+            email: g.email,
+            phone: g.phone,
+            note: g.note,
+            visits: g.visits,
+            no_shows: g.no_shows,
+            cancellations: g.cancellations,
+            last_visit: g.last_visit.map(|d| d.to_string()),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+struct HistoryView {
+    #[schema(value_type = String)]
+    id: BookingId,
+    date: String,
+    arrival: String,
+    party_size: i32,
+    status: &'static str,
+    outcome: Option<&'static str>,
+    channel: String,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GuestRecordView {
+    guest: GuestView,
+    language: Option<String>,
+    /// Newest first.
+    history: Vec<HistoryView>,
+}
+
+fn record_view(r: GuestRecord, tz: &TimeZone) -> GuestRecordView {
+    GuestRecordView {
+        guest: r.guest.into(),
+        language: r.language,
+        history: r
+            .history
+            .into_iter()
+            .map(|h| HistoryView {
+                id: h.id,
+                date: h.date.to_string(),
+                arrival: local_time(h.arrival_at, tz),
+                party_size: h.party_size,
+                status: status_name(h.status),
+                outcome: h.outcome.map(|o| match o {
+                    Outcome::Arrived => "arrived",
+                    Outcome::NoShow => "no_show",
+                }),
+                channel: h.channel,
+            })
+            .collect(),
+    }
+}
+
+/// Finds Guests by name, email address or phone number.
+#[utoipa::path(get, path = "/api/restaurants/{restaurant}/guests", tag = "staff",
+    params(("restaurant" = String, Path), GuestQuery),
+    responses((status = 200, body = Vec<GuestView>)))]
+async fn find_guests(
+    State(state): State<AppState>,
+    InRestaurant(actor): InRestaurant,
+    Query(q): Query<GuestQuery>,
+) -> Result<Json<Vec<GuestView>>, ApiError> {
+    let found = search_guests(&state.db, &actor, &q.q).await?;
+    Ok(Json(found.into_iter().map(Into::into).collect()))
+}
+
+#[derive(Deserialize)]
+struct GuestPath {
+    #[allow(dead_code)]
+    restaurant: String,
+    guest: GuestId,
+}
+
+/// A Guest with their visit history.
+#[utoipa::path(get, path = "/api/restaurants/{restaurant}/guests/{guest}", tag = "staff",
+    params(("restaurant" = String, Path), ("guest" = String, Path)),
+    responses((status = 200, body = GuestRecordView), (status = 404, body = ErrorBody)))]
+async fn guest(
+    State(state): State<AppState>,
+    InRestaurant(actor): InRestaurant,
+    Path(p): Path<GuestPath>,
+) -> Result<Json<GuestRecordView>, ApiError> {
+    let tz = time_zone(&state, &actor).await?;
+    Ok(Json(record_view(
+        guest_record(&state.db, &actor, p.guest).await?,
+        &tz,
+    )))
+}
+
+#[derive(Deserialize, ToSchema)]
+struct GuestChange {
+    name: String,
+    email: Option<String>,
+    phone: Option<String>,
+    /// Staff's note, kept across visits.
+    note: Option<String>,
+}
+
+/// Corrects a Guest's details or Staff's note about them.
+#[utoipa::path(patch, path = "/api/restaurants/{restaurant}/guests/{guest}", tag = "staff",
+    params(("restaurant" = String, Path), ("guest" = String, Path)),
+    request_body = GuestChange,
+    responses((status = 200, body = GuestRecordView), (status = 422, body = ErrorBody)))]
+async fn change_guest(
+    State(state): State<AppState>,
+    InRestaurant(actor): InRestaurant,
+    Path(p): Path<GuestPath>,
+    Json(body): Json<GuestChange>,
+) -> Result<Json<GuestRecordView>, ApiError> {
+    let update = GuestUpdate {
+        name: body.name,
+        email: body.email,
+        phone: body.phone,
+        note: body.note,
+    };
+    let tz = time_zone(&state, &actor).await?;
+    let r = update_guest(&state.db, &actor, p.guest, update).await?;
+    Ok(Json(record_view(r, &tz)))
 }

@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@tablr/ui/components/button";
-import { X } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import {
   ApiError,
   cancelBooking,
@@ -14,6 +14,8 @@ import {
   type Day,
   type StaffBooking,
 } from "./api";
+import { GuestRecordPanel, track } from "./Guests";
+import { Sheet } from "./Sheet";
 import { nowTime, pick, today, type Language, type Words } from "./i18n";
 
 const ACTIVE = new Set(["unverified", "pending", "confirmed"]);
@@ -22,52 +24,6 @@ const ACTIVE = new Set(["unverified", "pending", "confirmed"]);
 function refusal(e: unknown, w: Words): string {
   if (e instanceof ApiError) return w.refused[e.code] ?? e.message;
   return w.error;
-}
-
-/** A panel over the day: from the bottom on a phone, centred on a tablet. */
-export function Sheet({
-  title,
-  w,
-  onClose,
-  children,
-}: {
-  title: string;
-  w: Words;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, [onClose]);
-  return (
-    <div
-      className="fixed inset-0 z-20 flex items-end justify-center bg-black/30 sm:items-center"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-background p-6 shadow-lg sm:rounded-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <h2 className="text-lg font-semibold">{title}</h2>
-          <Button
-            variant="ghost"
-            size="icon-lg"
-            aria-label={w.close}
-            onClick={onClose}
-          >
-            <X />
-          </Button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
 }
 
 /** Runs one action at a time, and says why one was refused. */
@@ -117,7 +73,7 @@ export function BookingSheet({
   onClose: () => void;
 }) {
   const [mode, setMode] = useState<
-    "actions" | "tables" | "accept" | "change" | "cancel"
+    "actions" | "tables" | "accept" | "change" | "cancel" | "guest"
   >("actions");
   const { busy, run, alert } = useAction(w, onDone);
   const active = ACTIVE.has(b.status);
@@ -146,6 +102,25 @@ export function BookingSheet({
           }
         />
         {alert}
+      </Sheet>
+    );
+
+  if (mode === "guest" && b.guest)
+    return (
+      <Sheet title={title} w={w} onClose={onClose}>
+        <Button
+          variant="ghost"
+          className="-ml-2 mb-2"
+          onClick={() => setMode("actions")}
+        >
+          <ChevronLeft /> {w.back}
+        </Button>
+        <GuestRecordPanel
+          restaurant={restaurant}
+          id={b.guest.id}
+          lang={lang}
+          w={w}
+        />
       </Sheet>
     );
 
@@ -208,6 +183,28 @@ export function BookingSheet({
       <p className="mt-2 text-sm text-muted-foreground">
         {w.status[b.status]} · {w.channel[b.channel]}
       </p>
+      {b.guest && (
+        <div className="mt-3 rounded-lg bg-muted/60 p-3 text-sm">
+          <p
+            className={
+              b.guest.no_shows > 0 ? "font-medium text-destructive" : ""
+            }
+          >
+            {track(b.guest, w)}
+            {b.guest.name !== b.name && ` · ${w.knownAs(b.guest.name)}`}
+          </p>
+          {b.guest.note && (
+            <p className="mt-1 whitespace-pre-line">{b.guest.note}</p>
+          )}
+          <Button
+            variant="link"
+            className="h-auto px-0"
+            onClick={() => setMode("guest")}
+          >
+            {w.guestRecord}
+          </Button>
+        </div>
+      )}
       <div className="mt-6 grid grid-cols-2 gap-2">
         {b.status === "pending" && (
           <>

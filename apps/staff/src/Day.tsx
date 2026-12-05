@@ -8,6 +8,7 @@ import {
 import { Button } from "@tablr/ui/components/button";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { BookingSheet, NewBookingSheet, SeatingSheet } from "./Actions";
+import { GuestsSheet } from "./Guests";
 import { ApiError, day as fetchDay, type Day, type StaffBooking } from "./api";
 import {
   addDays,
@@ -53,7 +54,8 @@ type Open =
   | { kind: "booking"; id: string }
   | { kind: "new" }
   | { kind: "walk-in" }
-  | { kind: "seating"; starts: string; title: string; count: number };
+  | { kind: "seating"; starts: string; title: string; count: number }
+  | { kind: "guests" };
 
 /** What the Seatings need to show their Bookings. */
 type View = {
@@ -175,6 +177,9 @@ export function DayView({
               {w.toAccept(toAccept)}
             </span>
           )}
+          <Button variant="outline" onClick={() => setOpen({ kind: "guests" })}>
+            {w.guests}
+          </Button>
           {switcher}
           {onLogOut && (
             <Button variant="ghost" onClick={onLogOut}>
@@ -265,6 +270,14 @@ export function DayView({
           lang={lang}
           w={w}
           onDone={done}
+          onClose={close}
+        />
+      )}
+      {open?.kind === "guests" && (
+        <GuestsSheet
+          restaurant={restaurant}
+          lang={lang}
+          w={w}
           onClose={close}
         />
       )}
@@ -452,6 +465,16 @@ function BookingRow({ b, view }: { b: StaffBooking; view: View }) {
           </div>
           {b.note && (
             <p className="mt-1 text-sm whitespace-pre-line">{b.note}</p>
+          )}
+          {b.guest?.note && (
+            <p className="mt-1 text-sm whitespace-pre-line text-amber-900">
+              {b.guest.note}
+            </p>
+          )}
+          {b.guest && b.guest.no_shows > 0 && (
+            <p className="mt-1 text-sm font-medium text-destructive">
+              {w.noShows(b.guest.no_shows)}
+            </p>
           )}
         </div>
       </button>

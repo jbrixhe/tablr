@@ -161,6 +161,8 @@ The booking actions (6c): a Booking by phone and a walk-in seated now; tapping a
 
 For service on a tablet (6d): cancelling a whole Seating, a count of the Bookings to accept, a "New" mark on Bookings that arrive while the day is shown, free Tables per Seating, the screen kept on, installable on the home screen, and back to the start screen when the tablet is unpaired. The pilot cut of M6 is done; Guest records and the Manager screens follow.
 
+Guest records (6e): Staff find a Guest by name, email or phone number; a Guest's record shows their Visits, No-shows, their own cancellations and every Booking, with Staff's note about them, which Staff may correct; each Booking in the day view shows its Guest's note and track record.
+
 **Demo:** a full evening of service simulated on a tablet: `tablr-server evening [date]` fills the demo Restaurant's dinner (online, by phone, an AI Assistant, a party of 10 to accept, notes), then the tablet runs it.
 
 ### M7: AI Assistants and Directory
@@ -287,3 +289,4 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D50 (M6, actions on a Booking):** Arrived and No-show are offered once the Seating has started; a walk-in is offered on today only, arriving now; cancelling asks once more and says the Guest is emailed when they have an address. A Booking taken by phone gets the Restaurant's first language for its emails until the form offers a choice.
 - **D51 (M6, who is coming):** each Booking keeps the name, phone and email given for it, and Staff see those, not the matched Guest record's: a phone number shared with a Guest Tablr knows under another name showed that other name. Merging or telling apart such Guests waits for Guest records.
 - **D52 (M6, during service):** "New" marks Bookings that appear while the day is shown, except in the read that follows a change made on that tablet, until opened. Cancelling a Seating does not close it to new Bookings; closing stays a Manager setting.
+- **D53 (M6, Guest records):** Staff and Paired Devices see and correct Guest records and notes (not a Sensitive Action; exporting and deleting Guests are, in M8); the Audit Log records which fields changed, not their values. A Guest's cancellations count only those they made themselves. The English Staff app says "people" for the sum of Party Sizes (the glossary avoids "covers"); the French keeps the trade's "couverts".
