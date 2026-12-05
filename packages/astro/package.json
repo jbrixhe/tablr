@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./TablrBooking.astro": "./src/TablrBooking.astro"
+    "./TablrBooking.astro": "./src/TablrBooking.astro",
+    "./TablrHead.astro": "./src/TablrHead.astro"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

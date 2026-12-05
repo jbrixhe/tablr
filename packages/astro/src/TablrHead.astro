@@ -1,0 +1,14 @@
+---
+/**
+ * Goes in the page's <head>: tells AI Assistants and developers where to
+ * find Tablr's public booking API and its guide (M7).
+ *
+ *   <head><TablrHead server="https://book.example.be" /></head>
+ */
+import { apiLinks } from "./index";
+
+type Props = { server: string };
+const links = apiLinks(Astro.props.server);
+---
+
+{links.map((l) => <link rel={l.rel} href={l.href} type={l.type} />)}

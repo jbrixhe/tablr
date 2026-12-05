@@ -44,9 +44,18 @@ pub struct AppState {
     pub turnstile: Option<crate::public::BotCheck>,
 }
 
+/// The public OpenAPI document, which any site may read (as the public API).
+fn public_json(api: utoipa::openapi::OpenApi) -> impl axum::response::IntoResponse {
+    (
+        [(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+        Json(api),
+    )
+}
+
 /// The whole application: API routes, the OpenAPI document and request logging.
 pub fn app(state: AppState) -> Router {
     let state_for_origin = state.clone();
+    let public_url = state.public_url.clone();
     let site = crate::site::router(&state).with_state(state.clone());
     let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(health))
@@ -60,8 +69,38 @@ pub fn app(state: AppState) -> Router {
         .with_state(state)
         .split_for_parts();
 
+    // What AI Assistants and other developers need: the public endpoints
+    // only, and a guide to them (M7).
+    let mut public_api = api.clone();
+    public_api
+        .paths
+        .paths
+        .retain(|path, _| path.starts_with("/api/public/"));
+    public_api.info.title = "Tablr public booking API".into();
+    public_api.info.description = Some(format!(
+        "Find restaurants and book them for a Guest. Guide: {base}/llms.txt",
+        base = public_url.trim_end_matches('/')
+    ));
+    let guide = include_str!("llms.txt").replace("{base}", public_url.trim_end_matches('/'));
+
     router
         .route("/openapi.json", get(move || async move { Json(api) }))
+        .route(
+            "/api/public/openapi.json",
+            get(move || async move { public_json(public_api) }),
+        )
+        .route(
+            "/llms.txt",
+            get(move || async move {
+                (
+                    [(
+                        axum::http::header::CONTENT_TYPE,
+                        "text/markdown; charset=utf-8",
+                    )],
+                    guide,
+                )
+            }),
+        )
         .merge(site)
         .layer(axum::middleware::from_fn_with_state(
             state_for_origin,

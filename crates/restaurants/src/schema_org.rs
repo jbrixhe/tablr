@@ -1,6 +1,7 @@
 //! A Restaurant as schema.org JSON-LD, for its website and for search engines
 //! and AI Assistants: built from the Restaurant Profile and Weekly Schedule
-//! (ADR 0002), with a ReserveAction pointing at its Booking Link.
+//! (ADR 0002), with a ReserveAction pointing at its Booking Link and at the
+//! public API, whose guide for AI Assistants is the API entry's `url`.
 
 use jiff::civil::Weekday;
 use serde_json::{Value, json};
@@ -11,15 +12,26 @@ use crate::{
     schedule::Seating,
 };
 
+/// Where a Restaurant is booked.
+#[derive(Debug, Clone, Copy)]
+pub struct Links<'a> {
+    /// Its Booking Link, without parameters.
+    pub booking_link: &'a str,
+    /// Its public API, e.g. `https://book.test/api/public/restaurants/<id>`.
+    pub api: &'a str,
+    /// The guide to the public API for AI Assistants.
+    pub guide: &'a str,
+}
+
 /// The JSON-LD of a Restaurant in `lang` (else its first language).
-/// `booking_link` is its Booking Link without parameters.
 pub fn restaurant(
     r: &Restaurant,
     profile: &Profile,
     weekly: &[(Weekday, Seating)],
-    booking_link: &str,
+    links: Links<'_>,
     lang: &str,
 ) -> Value {
+    let booking_link = links.booking_link;
     let lang = if r.languages.iter().any(|l| l == lang) {
         lang
     } else {
@@ -34,15 +46,25 @@ pub fn restaurant(
         "acceptsReservations": booking_link,
         "potentialAction": {
             "@type": "ReserveAction",
-            "target": {
-                "@type": "EntryPoint",
-                "urlTemplate": format!("{booking_link}?date={{date}}&party={{party}}&lang={lang}"),
-                "inLanguage": r.languages,
-                "actionPlatform": [
-                    "https://schema.org/DesktopWebPlatform",
-                    "https://schema.org/MobileWebPlatform",
-                ],
-            },
+            "target": [
+                {
+                    "@type": "EntryPoint",
+                    "urlTemplate": format!("{booking_link}?date={{date}}&party={{party}}&lang={lang}"),
+                    "inLanguage": r.languages,
+                    "actionPlatform": [
+                        "https://schema.org/DesktopWebPlatform",
+                        "https://schema.org/MobileWebPlatform",
+                    ],
+                },
+                {
+                    // For AI Assistants booking on a Guest's behalf.
+                    "@type": "EntryPoint",
+                    "urlTemplate": format!("{}/bookings", links.api),
+                    "httpMethod": "POST",
+                    "contentType": "application/json",
+                    "url": links.guide,
+                },
+            ],
             "result": { "@type": "FoodEstablishmentReservation" },
         },
     });
@@ -185,7 +207,12 @@ mod tests {
     #[test]
     fn describes_the_restaurant_and_how_to_book() {
         let (r, p, weekly) = chez_marie();
-        let doc = restaurant(&r, &p, &weekly, "https://tablr.test/book/x", "nl");
+        let links = Links {
+            booking_link: "https://tablr.test/book/x",
+            api: "https://tablr.test/api/public/restaurants/x",
+            guide: "https://tablr.test/llms.txt",
+        };
+        let doc = restaurant(&r, &p, &weekly, links, "nl");
         assert_eq!(doc["@type"], "Restaurant");
         assert_eq!(doc["description"], "Een brasserie.");
         assert_eq!(doc["servesCuisine"], json!(["Belgisch"]));
@@ -202,15 +229,28 @@ mod tests {
             }])
         );
         assert_eq!(
-            doc["potentialAction"]["target"]["urlTemplate"],
+            doc["potentialAction"]["target"][0]["urlTemplate"],
             "https://tablr.test/book/x?date={date}&party={party}&lang=nl"
+        );
+        assert_eq!(
+            doc["potentialAction"]["target"][1]["urlTemplate"],
+            "https://tablr.test/api/public/restaurants/x/bookings"
+        );
+        assert_eq!(
+            doc["potentialAction"]["target"][1]["url"],
+            "https://tablr.test/llms.txt"
         );
     }
 
     #[test]
     fn falls_back_to_the_first_language_and_leaves_out_what_is_unknown() {
         let (r, _, _) = chez_marie();
-        let doc = restaurant(&r, &Profile::default(), &[], "https://t/book/x", "de");
+        let links = Links {
+            booking_link: "https://t/book/x",
+            api: "https://t/api/public/restaurants/x",
+            guide: "https://t/llms.txt",
+        };
+        let doc = restaurant(&r, &Profile::default(), &[], links, "de");
         assert_eq!(doc["inLanguage"], "fr");
         for absent in [
             "description",

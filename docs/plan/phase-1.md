@@ -173,7 +173,7 @@ Team, tablets, emails and activity (6i): Managers invite Managers and Staff, cha
 
 **Demo:** a full evening of service simulated on a tablet: `tablr-server evening [date]` fills the demo Restaurant's dinner (online, by phone, an AI Assistant, a party of 10 to accept, notes), then the tablet runs it.
 
-### M7: AI Assistants and Directory
+### M7: AI Assistants and Directory ✅ (except edge rate limiting, which waits for hosting)
 
 - Directory search in the public API: by name, city, cuisine, price range and features, over Restaurants that haven't opted out.
 - Bookings from the public API are Unverified until the Guest confirms by email.
@@ -182,6 +182,8 @@ Team, tablets, emails and activity (6i): Managers invite Managers and Staff, cha
 Already there from M4 and M5: Bookings through the public API without the widget's bot check are the AI Assistant Channel, Unverified until the Guest confirms by email, and the Restaurant's email says so.
 
 Directory search (7a): `GET /api/public/directory` finds listed Restaurants by part of their name, city, cuisine, price range and features, or near a point within a distance (nearest first), case and accents ignored; each result carries its Booking Link and its API address.
+
+Documentation for AI Assistants (7b): a guide at `/llms.txt` (find, check availability, book or hand over the Booking Link, the etiquette, the error codes), the public endpoints alone as `/api/public/openapi.json`, and on every Restaurant's website the schema.org ReserveAction's second target (the API's booking endpoint, with the guide as its `url`) plus `<TablrHead>` for the page's `<head>` (`service-desc` and `service-doc` links). A test keeps the guide's endpoints in the public API.
 
 **Demo:** an AI Assistant finds the pilot Restaurant by name and city and books it; the Guest confirms by email.
 
@@ -307,3 +309,4 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D56 (M6, Layout and Profile settings):** Each Layout change saves at once (as the setup library makes them one by one, each guarded against upcoming Bookings); the Profile is saved as a whole. Areas and Tables cannot be renamed or reordered from the app yet, as the library has no such change; a Table Combination is named after its Tables ("T1+T2"). Map coordinates are typed in, as copied from a map pin (Q73); there is no map picker. Cuisine and feature labels come from the server in the person's language.
 - **D57 (M6, team, tablets, emails, activity):** All four live under Settings for Managers and the Agency. Inviting, changing roles, removing, pairing and revoking, and changing where emails go are Sensitive Actions (as in M2 and D45); reading the Audit Log is not. The Audit Log names a tablet by the name it was paired with, and a person who has left the Restaurant as "former member". Audit details (which fields changed) are not shown yet: only who, what and when.
 - **D58 (M7, Directory search):** The Directory reads across Restaurants as a privileged job, and only Profile fields a Restaurant publishes; Restaurants that opted out are never found, and the demo Restaurant stays out. A Restaurant without a Profile yet is listed (Q72's "listed unless they opt out"). Names match on any part, cities whole, both without case or accents, compared in the server rather than with a Postgres extension the host may lack; phase 1 has few Restaurants, so the database narrows by cuisine, price and features and the rest is filtered in memory (revisit past a few hundred Restaurants). At most 20 results; "near" defaults to 10 km. Cuisine and feature labels come in the language asked for, English by default.
+- **D59 (M7, documentation for AI Assistants):** The guide is plain Markdown at `/llms.txt`, the place assistants look, with the server's address filled in; it asks assistants to book only at the Guest's request and with the Guest's own details, and to tell them to confirm by email. The public OpenAPI document lists only `/api/public/` endpoints and any site may read it. Restaurant websites point to both twice: in the schema.org data they already embed (no change needed on the sites) and, where the site adds `<TablrHead>`, as `<link>`s. An MCP server stays out, as ADR 0002 decided.

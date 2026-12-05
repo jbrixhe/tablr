@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  apiLinks,
   fetchSchema,
   jsonForScript,
   schemaUrl,
@@ -42,5 +43,22 @@ describe("<TablrBooking> helpers", () => {
       restaurant: "r-1",
       brand: "#7a1f2b",
     });
+  });
+});
+
+describe("<TablrHead>", () => {
+  it("points AI Assistants at the public API and its guide", () => {
+    expect(apiLinks("https://book.test/")).toEqual([
+      {
+        rel: "service-desc",
+        href: "https://book.test/api/public/openapi.json",
+        type: "application/openapi+json",
+      },
+      {
+        rel: "service-doc",
+        href: "https://book.test/llms.txt",
+        type: "text/markdown",
+      },
+    ]);
   });
 });
