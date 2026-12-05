@@ -107,7 +107,7 @@ The heart of Tablr. Built and tested without any UI.
 
 **Demo:** a script books, changes and cancels against the seeded Restaurant; the concurrency test passes in CI. Run it with `just seed && just demo`.
 
-### M3: Identity and access
+### M3: Identity and access ✅ (except deployment, which waits for hosting)
 
 - Rauthy deployed (Docker image, our Postgres, behind the Tunnel); Tablr as OIDC client, rejecting Agency logins without a passkey; Tablr's own server-side sessions (30-day sliding for Managers and Staff, 12 hours for the Agency).
 - Memberships (Manager or Staff per Restaurant), invitations, the Agency role; Agency admin pages behind Cloudflare Access.
@@ -115,7 +115,9 @@ The heart of Tablr. Built and tested without any UI.
 - Paired Devices: pairing by a Manager, long-lived Staff sessions, revocation, last-seen.
 - Audit Log for Sensitive Actions, logins and everything the Agency does in a Restaurant; readable by Managers.
 
-**Demo:** a Manager is invited, sets a password and adds a passkey, pairs a tablet, and revokes it; the Audit Log shows each step; the cross-Restaurant test suite passes.
+**Demo:** a Manager is invited, sets a password and adds a passkey, pairs a tablet, and revokes it; the Audit Log shows each step; the cross-Restaurant test suite passes. Run it with `just auth && just db && just seed && just agency agency@tablr.test "Agence" && just invite "Restaurant Démo" marie@chezmarie.test Marie manager`, then `just run` and follow the emails in Mailcrab (http://localhost:1080).
+
+Waiting for hosting: Rauthy deployed behind the Tunnel, and Cloudflare Access in front of the Agency's pages. Until the Agency has pages (M6), it uses `tablr-server agency` and `tablr-server invite`.
 
 ### M4: Guest booking (widget and Booking Link)
 
@@ -242,3 +244,5 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D21 (M3, privacy):** a person or device asking about a Restaurant they don't belong to gets the same "not found" as for a Restaurant that doesn't exist, so nobody learns which Restaurants use Tablr.
 - **D22 (M3, accounts):** inviting someone creates their Rauthy account through its admin API (key rights: create and read users only), in their language and the Brussels time zone, so Rauthy emails them a link to choose a password. Tablr stores Rauthy's id right away, because Rauthy marks the email unverified until then. Someone who already has an account (another Restaurant) keeps it and gets no Rauthy email; Tablr's own "you've been added" email comes with M5.
 - **D23 (M3, development):** `just auth` runs Rauthy 0.38 and Mailcrab locally. Every secret (admin password, API key, encryption key) is generated on first start into the git-ignored `dev/rauthy/local/`; none is committed. Production Rauthy waits for hosting.
+- **D24 (M3, CSRF):** besides `SameSite=Lax` cookies, Tablr refuses any change (POST, PATCH, DELETE…) a browser sends from another site: a foreign `Origin` or `Sec-Fetch-Site: cross-site`. Requests without browser headers, such as curl, pass.
+- **D25 (M3, invitations):** a Membership is created even if Rauthy cannot be reached; the answer says `not_created` and the Agency makes the login later. Inviting a current Member again is refused.

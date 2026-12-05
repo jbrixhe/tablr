@@ -34,6 +34,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     db.migrate().await?;
     tracing::info!("database ready");
 
+    let accounts = match &config.rauthy_admin {
+        Some(admin) => Some(RauthyAccounts::new(&admin.url, &admin.api_key)?),
+        None => {
+            tracing::warn!("TABLR_RAUTHY_URL is not set: invitations will not create accounts");
+            None
+        }
+    };
+
+    let args: Vec<String> = std::env::args().skip(2).collect();
     match std::env::args().nth(1).as_deref() {
         None | Some("serve") => {}
         Some("seed") => {
@@ -44,8 +53,37 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         Some("demo") => return tablr_server::demo::run(&db).await,
+        Some("agency") => {
+            let [email, name] = &args[..] else {
+                return Err("usage: tablr-server agency <email> <name>".into());
+            };
+            tablr_server::admin::agency(&db, accounts.as_ref(), email, name).await?;
+            return Ok(());
+        }
+        Some("invite") => {
+            let (restaurant, email, name, role, language) = match &args[..] {
+                [r, e, n, role] => (r, e, n, role, "fr"),
+                [r, e, n, role, l] => (r, e, n, role, l.as_str()),
+                _ => {
+                    return Err("usage: tablr-server invite <restaurant id or name> <email> <name> <manager|staff> [fr|nl|en|de]".into());
+                }
+            };
+            let invitation = tablr_identity::memberships::Invitation {
+                email: email.clone(),
+                name: name.clone(),
+                language: language.into(),
+                role: tablr_server::admin::role(role)?,
+            };
+            tablr_server::admin::invite_member(&db, accounts.as_ref(), restaurant, invitation)
+                .await?;
+            println!("invited {email} to {restaurant}");
+            return Ok(());
+        }
         Some(other) => {
-            return Err(format!("unknown command {other:?}; use serve, seed or demo").into());
+            return Err(format!(
+                "unknown command {other:?}; use serve, seed, demo, agency or invite"
+            )
+            .into());
         }
     }
 
@@ -60,17 +98,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 redirect_url: format!("{}/auth/callback", config.public_url),
             })?,
             secure_cookies: config.public_url.starts_with("https://"),
+            origin: config.public_url.clone(),
         }),
         None => {
             tracing::warn!("TABLR_OIDC_ISSUER is not set: nobody can log in");
-            None
-        }
-    };
-
-    let accounts = match &config.rauthy_admin {
-        Some(admin) => Some(RauthyAccounts::new(&admin.url, &admin.api_key)?),
-        None => {
-            tracing::warn!("TABLR_RAUTHY_URL is not set: invitations will not create accounts");
             None
         }
     };

@@ -83,6 +83,7 @@ async fn world(pool: PgPool) -> World {
         })
         .unwrap(),
         secure_cookies: false,
+        origin: "http://localhost:8000".into(),
     };
     World {
         app: app(AppState {
@@ -131,6 +132,49 @@ impl World {
         Reply {
             status,
             location,
+            cookie,
+            body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        }
+    }
+
+    /// Sends JSON with the session cookie and optional extra headers.
+    async fn send(
+        &self,
+        method: &str,
+        uri: &str,
+        cookie: Option<&str>,
+        body: Option<Value>,
+        headers: &[(&str, &str)],
+    ) -> Reply {
+        let mut request = Request::builder().method(method).uri(uri);
+        if let Some(c) = cookie {
+            request = request.header(header::COOKIE, c);
+        }
+        for (k, v) in headers {
+            request = request.header(*k, *v);
+        }
+        let body = match body {
+            Some(b) => {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(b.to_string())
+            }
+            None => Body::empty(),
+        };
+        let response = self
+            .app
+            .clone()
+            .oneshot(request.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let cookie = response
+            .headers()
+            .get(header::SET_COOKIE)
+            .map(|v| v.to_str().unwrap().to_owned());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        Reply {
+            status,
+            location: None,
             cookie,
             body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         }
@@ -485,4 +529,214 @@ async fn people_and_paired_devices_act_only_in_their_restaurant(pool: PgPool) {
         as_device("/api/me".into()).await.unwrap().status(),
         StatusCode::UNAUTHORIZED
     );
+}
+
+fn session(cookie: &str) -> String {
+    format!("{COOKIE}={cookie}")
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn a_manager_manages_members_over_http_after_confirming(pool: PgPool) {
+    let w = world(pool).await;
+    // Logged in with a Rauthy login from an hour ago: not confirmed.
+    let marie = w
+        .log_in(Identity {
+            authenticated_ago: 3600,
+            ..marie()
+        })
+        .await
+        .unwrap();
+    let members = format!("/api/restaurants/{}/members", w.restaurant);
+    let paul = serde_json::json!({
+        "email": "paul@chezmarie.be", "name": "Paul", "language": "fr", "role": "staff"
+    });
+    let refused = w
+        .send(
+            "POST",
+            &members,
+            Some(&session(&marie)),
+            Some(paul.clone()),
+            &[],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.body["error"], "confirmation_required");
+
+    // Confirm at the identity server, then try again.
+    w.fake.next_login(marie());
+    let start = w.call("GET", "/auth/confirm", Some(&marie)).await;
+    w.through_identity_server(&start.location.unwrap()).await;
+    let invited = w
+        .send("POST", &members, Some(&session(&marie)), Some(paul), &[])
+        .await;
+    assert_eq!(invited.status, StatusCode::CREATED, "{:?}", invited.body);
+    assert_eq!(
+        invited.body["account"], "not_created",
+        "no Rauthy admin in tests"
+    );
+    let paul_id = invited.body["person"].as_str().unwrap().to_owned();
+
+    let list = w
+        .send("GET", &members, Some(&session(&marie)), None, &[])
+        .await;
+    let names: Vec<&str> = list
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Marie", "Paul"]);
+
+    let paul_uri = format!("{members}/{paul_id}");
+    let promoted = w
+        .send(
+            "PATCH",
+            &paul_uri,
+            Some(&session(&marie)),
+            Some(serde_json::json!({ "role": "manager" })),
+            &[],
+        )
+        .await;
+    assert_eq!(promoted.status, StatusCode::NO_CONTENT);
+    let removed = w
+        .send("DELETE", &paul_uri, Some(&session(&marie)), None, &[])
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+
+    let log = w
+        .send(
+            "GET",
+            &format!("/api/restaurants/{}/audit-log?limit=3", w.restaurant),
+            Some(&session(&marie)),
+            None,
+            &[],
+        )
+        .await;
+    let actions: Vec<&str> = log
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            "membership.removed",
+            "membership.role_changed",
+            "membership.invited"
+        ]
+    );
+    assert_eq!(log.body[0]["by"]["kind"], "member");
+    assert_eq!(log.body[0]["by"]["name"], "Marie");
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn a_manager_pairs_and_revokes_a_tablet_over_http(pool: PgPool) {
+    let w = world(pool).await;
+    let marie = w.log_in(marie()).await.unwrap();
+    let devices = format!("/api/restaurants/{}/devices", w.restaurant);
+    let code = w
+        .send(
+            "POST",
+            &format!("{devices}/pairings"),
+            Some(&session(&marie)),
+            Some(serde_json::json!({ "name": "Tablette accueil" })),
+            &[],
+        )
+        .await;
+    assert_eq!(code.status, StatusCode::CREATED, "{:?}", code.body);
+    let paired = w
+        .send(
+            "POST",
+            "/auth/pair",
+            None,
+            Some(serde_json::json!({ "code": code.body["code"] })),
+            &[],
+        )
+        .await;
+    assert_eq!(paired.status, StatusCode::OK);
+    let tablet = paired.cookie.unwrap().split(';').next().unwrap().to_owned();
+    let acting = format!("/api/restaurants/{}/acting", w.restaurant);
+    assert_eq!(
+        w.send("GET", &acting, Some(&tablet), None, &[]).await.body["role"],
+        "device"
+    );
+    // The tablet has Staff rights only.
+    assert_eq!(
+        w.send("GET", &devices, Some(&tablet), None, &[])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+
+    let list = w
+        .send("GET", &devices, Some(&session(&marie)), None, &[])
+        .await;
+    let id = list.body[0]["id"].as_str().unwrap().to_owned();
+    let revoked = w
+        .send(
+            "DELETE",
+            &format!("{devices}/{id}"),
+            Some(&session(&marie)),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(revoked.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        w.send("GET", &acting, Some(&tablet), None, &[])
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn changes_from_another_site_are_refused(pool: PgPool) {
+    let w = world(pool).await;
+    let marie = w.log_in(marie()).await.unwrap();
+    let pairings = format!("/api/restaurants/{}/devices/pairings", w.restaurant);
+    let body = serde_json::json!({ "name": "Evil" });
+    for headers in [
+        &[("origin", "https://evil.example")][..],
+        &[("sec-fetch-site", "cross-site")][..],
+    ] {
+        let r = w
+            .send(
+                "POST",
+                &pairings,
+                Some(&session(&marie)),
+                Some(body.clone()),
+                headers,
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{headers:?}");
+        assert_eq!(r.body["error"], "cross_site");
+    }
+    let ok = w
+        .send(
+            "POST",
+            &pairings,
+            Some(&session(&marie)),
+            Some(body),
+            &[
+                ("origin", "http://localhost:8000"),
+                ("sec-fetch-site", "same-origin"),
+            ],
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::CREATED);
+    // Reading from elsewhere is harmless and allowed (the browser keeps the answer from the other site).
+    let read = w
+        .send(
+            "GET",
+            &format!("/api/restaurants/{}/acting", w.restaurant),
+            Some(&session(&marie)),
+            None,
+            &[("sec-fetch-site", "cross-site")],
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
 }
