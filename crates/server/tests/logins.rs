@@ -31,6 +31,7 @@ struct World {
     app: Router,
     fake: Fake,
     db: Db,
+    pool: PgPool,
     restaurant: RestaurantId,
     agency: PersonId,
 }
@@ -90,6 +91,7 @@ async fn world(pool: PgPool) -> World {
         }),
         fake,
         db,
+        pool,
         restaurant,
         agency,
     }
@@ -379,4 +381,106 @@ async fn without_an_identity_server_nobody_logs_in(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn people_and_paired_devices_act_only_in_their_restaurant(pool: PgPool) {
+    let w = world(pool).await;
+    let cookie = w.log_in(marie()).await.unwrap();
+    let mine = format!("/api/restaurants/{}/acting", w.restaurant);
+    let acting = w.call("GET", &mine, Some(&cookie)).await;
+    assert_eq!(acting.status, StatusCode::OK);
+    assert_eq!(acting.body["role"], "manager");
+    assert_eq!(acting.body["may_make_sensitive_change"], true);
+
+    let other = create_restaurant(
+        &w.db,
+        &Privileged::Agency { person: w.agency },
+        NewRestaurant {
+            name: "Le Bistrot".into(),
+            time_zone: None,
+            languages: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    let theirs = format!("/api/restaurants/{other}/acting");
+    assert_eq!(
+        w.call("GET", &theirs, Some(&cookie)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        w.call("GET", &mine, None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Marie pairs the front-desk tablet.
+    let marie_actor = Actor {
+        restaurant: w.restaurant,
+        who: Who::Member {
+            person: sqlx::query_scalar("SELECT id FROM people WHERE email = 'marie@chezmarie.be'")
+                .fetch_one(&w.pool)
+                .await
+                .unwrap(),
+            role: Role::Manager,
+        },
+        confirmed: true,
+    };
+    let code = tablr_identity::devices::start_pairing(
+        &w.db,
+        &marie_actor,
+        "Tablette accueil",
+        jiff::Timestamp::now(),
+    )
+    .await
+    .unwrap();
+    let response = w
+        .app
+        .clone()
+        .oneshot(
+            Request::post("/auth/pair")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "code": code.code }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let set = response.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let device = set
+        .strip_prefix("tablr_device=")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let as_device = |uri: String| {
+        w.app.clone().oneshot(
+            Request::get(uri)
+                .header(header::COOKIE, format!("tablr_device={device}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let r = as_device(mine.clone()).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&r.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["role"], "device");
+    assert_eq!(body["may_make_sensitive_change"], false);
+    assert_eq!(
+        as_device(theirs).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    // A device is not a person.
+    assert_eq!(
+        as_device("/api/me".into()).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
 }
