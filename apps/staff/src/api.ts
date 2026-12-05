@@ -458,6 +458,105 @@ export function changeProfile(
   return call("PUT", `${setup(restaurant)}/profile?lang=${lang}`, p);
 }
 
+export type Member = {
+  person: string;
+  name: string;
+  email: string;
+  role: Role;
+  invited_at: string;
+  /** Null until their first login. */
+  joined_at: string | null;
+};
+
+export function members(restaurant: string): Promise<Member[]> {
+  return call("GET", `${setup(restaurant)}/members`);
+}
+
+export function invite(
+  restaurant: string,
+  who: { name: string; email: string; language: string; role: Role },
+): Promise<{
+  person: string;
+  account: "created" | "existing" | "not_created";
+}> {
+  return call("POST", `${setup(restaurant)}/members`, who);
+}
+
+export function changeRole(
+  restaurant: string,
+  person: string,
+  role: Role,
+): Promise<void> {
+  return call("PATCH", `${setup(restaurant)}/members/${person}`, { role });
+}
+
+export function removeMember(
+  restaurant: string,
+  person: string,
+): Promise<void> {
+  return call("DELETE", `${setup(restaurant)}/members/${person}`);
+}
+
+export type Device = {
+  id: string;
+  name: string;
+  paired_at: string;
+  last_seen_at: string;
+  revoked_at: string | null;
+};
+
+export function devices(restaurant: string): Promise<Device[]> {
+  return call("GET", `${setup(restaurant)}/devices`);
+}
+
+export function startPairing(
+  restaurant: string,
+  name: string,
+): Promise<{ code: string; expires_at: string }> {
+  return call("POST", `${setup(restaurant)}/devices/pairings`, { name });
+}
+
+export function revokeDevice(restaurant: string, id: string): Promise<void> {
+  return call("DELETE", `${setup(restaurant)}/devices/${id}`);
+}
+
+export type Emails = {
+  /** Null: the address in the Restaurant Profile. */
+  email: string | null;
+  new_bookings: boolean;
+  changes: boolean;
+  cancellations: boolean;
+  morning_summary: boolean;
+};
+
+export function emails(restaurant: string): Promise<Emails> {
+  return call("GET", `${setup(restaurant)}/emails`);
+}
+
+export function changeEmails(restaurant: string, e: Emails): Promise<Emails> {
+  return call("PUT", `${setup(restaurant)}/emails`, e);
+}
+
+export type AuditEntry = {
+  id: string;
+  at: string;
+  by:
+    | { kind: "member"; person: string; name: string | null }
+    | { kind: "agency"; person: string }
+    | { kind: "paired_device"; device: string }
+    | { kind: "tablr" };
+  action: string;
+  details: unknown;
+};
+
+export function auditLog(
+  restaurant: string,
+  before?: string,
+): Promise<AuditEntry[]> {
+  const q = before ? `?limit=50&before=${before}` : "?limit=50";
+  return call("GET", `${setup(restaurant)}/audit-log${q}`);
+}
+
 /** Sends a person to confirm who they are, then back here. */
 export function confirmIdentity(lang: string): void {
   const back = location.pathname + location.search;

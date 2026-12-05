@@ -3,8 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   BookingRules,
+  AuditEntry,
   Closure,
   Day,
+  Device,
+  Emails,
+  Member,
   Layout,
   ProfileView,
   GuestRecord,
@@ -80,6 +84,10 @@ let rules: BookingRules;
 let week: Schedule;
 let lay: Layout;
 let prof: ProfileView;
+let team: Member[];
+let tablets: Device[];
+let mail: Emails;
+let log: AuditEntry[];
 
 function reply(status: number, body?: unknown) {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -162,6 +170,48 @@ beforeEach(() => {
       cancellation_policy: {},
     },
   };
+  team = [
+    {
+      person: "p1",
+      name: "Marie",
+      email: "marie@chezmarie.be",
+      role: "manager",
+      invited_at: "2026-11-01T10:00:00Z",
+      joined_at: "2026-11-01T11:00:00Z",
+    },
+  ];
+  tablets = [
+    {
+      id: "d1",
+      name: "Accueil",
+      paired_at: "2026-11-02T10:00:00Z",
+      last_seen_at: "2026-12-05T18:00:00Z",
+      revoked_at: null,
+    },
+  ];
+  mail = {
+    email: null,
+    new_bookings: true,
+    changes: true,
+    cancellations: true,
+    morning_summary: true,
+  };
+  log = [
+    {
+      id: "e2",
+      at: "2026-12-05T18:30:00Z",
+      by: { kind: "paired_device", device: "d1" },
+      action: "booking.created",
+      details: {},
+    },
+    {
+      id: "e1",
+      at: "2026-12-04T09:00:00Z",
+      by: { kind: "member", person: "p1", name: "Marie" },
+      action: "booking_rules.changed",
+      details: {},
+    },
+  ];
   days = {};
   vi.stubGlobal(
     "fetch",
@@ -183,6 +233,54 @@ beforeEach(() => {
           : reply(401, { error: "unauthorized" });
       const day = url.match(/^\/api\/restaurants\/([^/]+)\/day\?date=(.+)$/);
       if (day) return reply(200, days[day[1]] ?? dayOf(day[1], []));
+      const people = url.match(
+        /\/(members|devices|emails|audit-log)(\/[^/?]+)?(\/pairings)?(\?.*)?$/,
+      );
+      if (people) {
+        const [, kind, id, pairing] = people;
+        if (method === "GET")
+          return reply(
+            200,
+            { members: team, devices: tablets, emails: mail, "audit-log": log }[
+              kind
+            ],
+          );
+        const body = init.body ? JSON.parse(String(init.body)) : undefined;
+        sent.push({ method, url, body });
+        if (refuse)
+          return reply(409, {
+            error: refuse,
+            message: "the last Manager stays one",
+          });
+        if (kind === "emails") {
+          mail = body;
+          return reply(200, mail);
+        }
+        if (kind === "members" && method === "POST") {
+          team.push({
+            person: "p2",
+            name: body.name,
+            email: body.email,
+            role: body.role,
+            invited_at: "2026-12-05T18:00:00Z",
+            joined_at: null,
+          });
+          return reply(201, { person: "p2", account: "created" });
+        }
+        if (kind === "members" && method === "PATCH")
+          team.find((m) => `/${m.person}` === id)!.role = body.role;
+        if (kind === "members" && method === "DELETE")
+          team = team.filter((m) => `/${m.person}` !== id);
+        if (pairing || id === "/pairings")
+          return reply(201, {
+            code: "TEST-CODE",
+            expires_at: "2026-12-05T18:10:00Z",
+          });
+        if (kind === "devices" && method === "DELETE")
+          tablets.find((d) => `/${d.id}` === id)!.revoked_at =
+            "2026-12-05T18:05:00Z";
+        return new Response(null, { status: 204 });
+      }
       const setup = url.match(
         /\/(layout|areas|tables|combinations|profile)(\/[^/?]+)?(\?.*)?$/,
       );
@@ -1150,5 +1248,109 @@ describe("layout and profile settings", () => {
       location: { latitude: 50.8467, longitude: 4.3525 },
       listed: false,
     });
+  });
+});
+
+describe("team, tablets, emails and activity", () => {
+  const open = async (tab: string) => {
+    me = {
+      person: "p1",
+      name: "Marie",
+      language: "fr",
+      agency: false,
+      recently_confirmed: true,
+      restaurants: [{ id: CHEZ_MARIE, name: "Chez Marie", role: "manager" }],
+    };
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Réglages" }));
+    await user.click(screen.getByRole("button", { name: tab }));
+    return user;
+  };
+
+  it("invite someone, change their role, and remove them", async () => {
+    const user = await open("Équipe");
+    await screen.findByRole("listitem", { name: "Marie" });
+    await user.type(screen.getByLabelText("Nom"), "Paul");
+    await user.type(screen.getByLabelText("Email"), "paul@chezmarie.be");
+    await user.click(screen.getByRole("button", { name: "Inviter" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Invitation envoyée",
+    );
+    const paul = await screen.findByRole("listitem", { name: "Paul" });
+    expect(within(paul).getByText(/pas encore connecté/)).toBeInTheDocument();
+    await user.selectOptions(
+      within(paul).getByLabelText("Rôle: Paul"),
+      "manager",
+    );
+    await user.click(within(paul).getByRole("button", { name: "Retirer" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("listitem", { name: "Paul" })).toBeNull(),
+    );
+    expect(
+      sent.map((x) => `${x.method} ${x.url.split("/").slice(4).join("/")}`),
+    ).toEqual(["POST members", "PATCH members/p2", "DELETE members/p2"]);
+    expect(sent[0].body).toEqual({
+      name: "Paul",
+      email: "paul@chezmarie.be",
+      language: "fr",
+      role: "staff",
+    });
+  });
+
+  it("say why the last manager cannot be removed", async () => {
+    const user = await open("Équipe");
+    const marie = await screen.findByRole("listitem", { name: "Marie" });
+    refuse = "last_manager";
+    await user.click(within(marie).getByRole("button", { name: "Retirer" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "the last Manager stays one",
+    );
+  });
+
+  it("pair a tablet with a code, and remove one", async () => {
+    const user = await open("Tablettes");
+    const accueil = await screen.findByRole("listitem", { name: "Accueil" });
+    await user.type(screen.getByLabelText("Nom de la tablette"), "Bar");
+    await user.click(
+      screen.getByRole("button", { name: "Associer une tablette" }),
+    );
+    expect(await screen.findByText("TEST-CODE")).toBeInTheDocument();
+    await user.click(
+      within(accueil).getByRole("button", { name: "Retirer l'accès" }),
+    );
+    expect(
+      await within(
+        screen.getByRole("listitem", { name: "Accueil" }),
+      ).findByText(/Retirée le/),
+    ).toBeInTheDocument();
+    expect(sent[0].body).toEqual({ name: "Bar" });
+  });
+
+  it("choose which emails go out, and where", async () => {
+    const user = await open("Emails");
+    await user.type(
+      await screen.findByLabelText("Envoyer les emails à"),
+      "salle@chezmarie.be",
+    );
+    await user.click(screen.getByLabelText("Modifications par les clients"));
+    await user.click(screen.getByRole("button", { name: "Enregistrer" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Enregistré.");
+    expect(sent[0].body).toEqual({
+      ...mail,
+      email: "salle@chezmarie.be",
+      changes: false,
+    });
+  });
+
+  it("show who did what", async () => {
+    await open("Historique");
+    expect(await screen.findByText("Réservation créée")).toBeInTheDocument();
+    expect(screen.getByText("Tablette « Accueil »")).toBeInTheDocument();
+    expect(
+      screen.getByText("Règles de réservation modifiées"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Marie")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Plus ancien" })).toBeNull();
   });
 });

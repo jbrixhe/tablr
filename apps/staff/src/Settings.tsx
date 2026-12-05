@@ -13,9 +13,24 @@ import {
 } from "./api";
 import { pick, type Language, type Words } from "./i18n";
 import { LayoutSettings, ProfileSettings } from "./SetupSettings";
+import {
+  AuditLogView,
+  DevicesSettings,
+  EmailsSettings,
+  TeamSettings,
+} from "./TeamSettings";
 import { Field, input, takeDraft, useSave, type Gate } from "./settingsKit";
 
-export const SECTIONS = ["rules", "schedule", "layout", "profile"] as const;
+export const SECTIONS = [
+  "rules",
+  "schedule",
+  "layout",
+  "profile",
+  "team",
+  "devices",
+  "emails",
+  "log",
+] as const;
 export type Section = (typeof SECTIONS)[number];
 
 /**
@@ -51,6 +66,10 @@ export function Settings({
     schedule: w.scheduleTab,
     layout: w.layoutTab,
     profile: w.profileTab,
+    team: w.teamTab,
+    devices: w.devicesTab,
+    emails: w.emailsTab,
+    log: w.logTab,
   };
   return (
     <div className="min-h-screen">
@@ -88,6 +107,28 @@ export function Settings({
         )}
         {section === "rules" && (
           <RulesForm restaurant={restaurant} gate={gate} w={w} />
+        )}
+        {section === "team" && (
+          <TeamSettings restaurant={restaurant} gate={gate} lang={lang} w={w} />
+        )}
+        {section === "devices" && (
+          <DevicesSettings
+            restaurant={restaurant}
+            gate={gate}
+            lang={lang}
+            w={w}
+          />
+        )}
+        {section === "emails" && (
+          <EmailsSettings
+            restaurant={restaurant}
+            gate={gate}
+            lang={lang}
+            w={w}
+          />
+        )}
+        {section === "log" && (
+          <AuditLogView restaurant={restaurant} gate={gate} lang={lang} w={w} />
         )}
         {section === "layout" && (
           <LayoutSettings
