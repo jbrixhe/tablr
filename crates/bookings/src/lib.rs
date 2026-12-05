@@ -11,7 +11,9 @@ use jiff::{
     tz::TimeZone,
 };
 use serde::Serialize;
-use tablr_availability::{Assignment, Channel, Hold, Offer, Refusal, Request, availability};
+use tablr_availability::{
+    Assignment, Channel, Hold, Offer, Refusal, Request, SeatingAvailability, availability,
+};
 use tablr_guests::{Details, GuestError, GuestId, find_or_create};
 use tablr_platform::{
     actor::{Actor, Who},
@@ -28,6 +30,7 @@ use tablr_restaurants::{
 
 pub mod changes;
 pub mod lifecycle;
+pub mod manage;
 
 id!(
     /// A Booking.
@@ -251,6 +254,60 @@ pub async fn create_booking(
     new: NewBooking,
     now: Timestamp,
 ) -> Result<Booking, BookingError> {
+    create(db, actor, new, now)
+        .await
+        .map(|(booking, _)| booking)
+}
+
+/// A Guest books themselves: like [`create_booking`] for the public Actor,
+/// and also returns the token of the Guest's private link to the Booking.
+pub async fn book_online(
+    db: &Db,
+    actor: &Actor,
+    new: NewBooking,
+    now: Timestamp,
+) -> Result<(Booking, manage::ManageToken), BookingError> {
+    if actor.who != Who::Public {
+        return Err(BookingError::Forbidden);
+    }
+    let (booking, token) = create(db, actor, new, now).await?;
+    Ok((booking, token.ok_or(BookingError::Forbidden)?))
+}
+
+/// What a Guest may choose on `date` for `party_size`: each Seating with its
+/// arrival times and whether it can be booked, requested or is full.
+pub async fn offers(
+    db: &Db,
+    actor: &Actor,
+    date: Date,
+    party_size: i32,
+    area: Option<AreaId>,
+    now: Timestamp,
+) -> Result<Vec<SeatingAvailability>, BookingError> {
+    let mut tx = db.begin(actor).await?;
+    let restaurant = load_restaurant(&mut tx).await?;
+    let tz = TimeZone::get(&restaurant.time_zone)
+        .map_err(|_| BookingError::Invalid("the Restaurant's time zone is unknown".into()))?;
+    let rules = rules::load(&mut tx).await?;
+    let layout = load_layout(&mut tx).await?;
+    let seatings = load_seatings_on(&mut tx, date).await?;
+    let holds = active_holds(&mut tx, &seatings, None).await?;
+    tx.commit().await?;
+    let request = Request {
+        party_size,
+        area,
+        channel: channel_of(actor),
+        now: now.to_zoned_datetime(tz),
+    };
+    Ok(availability(&layout, &rules, &seatings, &holds, &request)?)
+}
+
+async fn create(
+    db: &Db,
+    actor: &Actor,
+    new: NewBooking,
+    now: Timestamp,
+) -> Result<(Booking, Option<manage::ManageToken>), BookingError> {
     let channel = channel_of(actor);
     let mut tx = db.begin(actor).await?;
 
@@ -349,6 +406,14 @@ pub async fn create_booking(
     .bind(sqlx::types::Json(&seating.name))
     .execute(&mut *tx)
     .await?;
+    let manage = (channel == Channel::Guest).then(manage::ManageToken::new);
+    if let Some(token) = &manage {
+        sqlx::query("UPDATE bookings SET manage_token_hash = $2 WHERE id = $1")
+            .bind(id)
+            .bind(token.hash())
+            .execute(&mut *tx)
+            .await?;
+    }
 
     let tables = assignment
         .as_ref()
@@ -358,7 +423,7 @@ pub async fn create_booking(
     lifecycle::by_agency(&mut tx, actor, "booking.created", id).await?;
     tx.commit().await?;
 
-    Ok(Booking {
+    let booking = Booking {
         id,
         status,
         guest,
@@ -370,7 +435,8 @@ pub async fn create_booking(
         combination: assignment.and_then(|a| a.combination),
         expires_at,
         outcome: None,
-    })
+    };
+    Ok((booking, manage))
 }
 
 fn channel_of(actor: &Actor) -> Channel {

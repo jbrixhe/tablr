@@ -152,6 +152,15 @@ pub enum ApiError {
     Login(#[from] LoginError),
     #[error(transparent)]
     Identity(#[from] IdentityError),
+    #[error(transparent)]
+    Booking(#[from] tablr_bookings::BookingError),
+    #[error(transparent)]
+    Setup(#[from] tablr_restaurants::SetupError),
+    /// The Booking Widget's bot check failed.
+    #[error("the check that you are a person failed: please try again")]
+    BotCheck,
+    #[error("{0}")]
+    BadRequest(String),
 }
 
 #[derive(Serialize, ToSchema)]
@@ -176,6 +185,10 @@ impl IntoResponse for ApiError {
                 LoginError::Identity(e) => identity_status(e),
             },
             ApiError::Identity(e) => identity_status(e),
+            ApiError::Booking(e) => booking_status(e),
+            ApiError::Setup(e) => setup_status(e),
+            ApiError::BotCheck => (StatusCode::FORBIDDEN, "bot_check_failed"),
+            ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
         };
         if status.is_server_error() {
             tracing::error!(error = %self, "request failed");
@@ -207,6 +220,40 @@ fn identity_status(e: &IdentityError) -> (StatusCode, &'static str) {
         IdentityError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
         IdentityError::LastManager => (StatusCode::CONFLICT, "last_manager"),
         IdentityError::Database(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+    }
+}
+
+fn booking_status(e: &tablr_bookings::BookingError) -> (StatusCode, &'static str) {
+    use tablr_availability::Refusal;
+    use tablr_bookings::BookingError as E;
+    match e {
+        E::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+        E::Invalid(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
+        E::Refused(Refusal::CallTheRestaurant(_)) => {
+            (StatusCode::UNPROCESSABLE_ENTITY, "call_the_restaurant")
+        }
+        E::Refused(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
+        E::NoSuchArrival => (StatusCode::CONFLICT, "no_such_arrival"),
+        E::Full => (StatusCode::CONFLICT, "full"),
+        E::AlreadyBooked => (StatusCode::CONFLICT, "already_booked"),
+        E::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+        E::NotNow(_) => (StatusCode::CONFLICT, "not_now"),
+        E::TooLateToChange => (StatusCode::CONFLICT, "too_late"),
+        E::NeedsApproval => (StatusCode::CONFLICT, "needs_approval"),
+        E::TablesTaken => (StatusCode::CONFLICT, "full"),
+        E::Database(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+    }
+}
+
+fn setup_status(e: &tablr_restaurants::SetupError) -> (StatusCode, &'static str) {
+    use tablr_restaurants::SetupError as E;
+    match e {
+        E::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+        E::NeedsConfirmation => (StatusCode::FORBIDDEN, "confirmation_required"),
+        E::Invalid(_) | E::NameTaken(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
+        E::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+        E::AffectsBookings(_) => (StatusCode::CONFLICT, "affects_bookings"),
+        E::Database(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
     }
 }
 

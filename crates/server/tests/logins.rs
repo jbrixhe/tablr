@@ -90,6 +90,7 @@ async fn world(pool: PgPool) -> World {
             db: db.clone(),
             auth: Some(auth),
             accounts: None,
+            turnstile: None,
         }),
         fake,
         db,
@@ -421,6 +422,7 @@ async fn without_an_identity_server_nobody_logs_in(pool: PgPool) {
         db: Db::from_pool(pool),
         auth: None,
         accounts: None,
+        turnstile: None,
     });
     let response = off
         .oneshot(Request::get("/auth/login").body(Body::empty()).unwrap())

@@ -2788,9 +2788,12 @@ dependencies = [
 name = "tablr-bookings"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
  "jiff 1.1.0",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "tablr-availability",
  "tablr-guests",
@@ -2881,6 +2884,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
+ "tablr-availability",
  "tablr-bookings",
  "tablr-guests",
  "tablr-identity",

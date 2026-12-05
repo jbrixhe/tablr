@@ -33,6 +33,9 @@ pub struct AppState {
     /// `None` when Tablr cannot create Rauthy accounts (invitations then
     /// need the account made by hand).
     pub accounts: Option<tablr_identity::accounts::RauthyAccounts>,
+    /// `None` when the Booking Widget's bot check is off: every public
+    /// Booking then counts as an AI Assistant's (Unverified).
+    pub turnstile: Option<crate::public::BotCheck>,
 }
 
 /// The whole application: API routes, the OpenAPI document and request logging.
@@ -42,6 +45,7 @@ pub fn app(state: AppState) -> Router {
         .routes(routes!(health))
         .merge(crate::auth::routes())
         .merge(crate::people::routes())
+        .merge(crate::public::routes())
         .with_state(state)
         .split_for_parts();
 
@@ -77,6 +81,8 @@ async fn same_origin(
         *request.method(),
         Method::GET | Method::HEAD | Method::OPTIONS
     );
+    // The public API takes no cookies: any site may embed the Booking Widget.
+    let public = request.uri().path().starts_with("/api/public/");
     let headers = request.headers();
     let cross_site = headers
         .get("sec-fetch-site")
@@ -87,7 +93,7 @@ async fn same_origin(
         (Some(_), None) => false,
         (None, _) => false,
     };
-    if !safe && (cross_site || foreign_origin) {
+    if !safe && !public && (cross_site || foreign_origin) {
         tracing::warn!("cross-site change refused");
         return (
             StatusCode::FORBIDDEN,
@@ -177,6 +183,7 @@ mod tests {
             db: Db::from_pool(db),
             auth: None,
             accounts: None,
+            turnstile: None,
         }
     }
 
@@ -205,6 +212,7 @@ mod tests {
                     db: Db::from_pool(pool),
                     auth: None,
                     accounts: None,
+                    turnstile: None,
                 },
                 "/health"
             )
