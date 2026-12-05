@@ -387,10 +387,11 @@ async fn create(
     sqlx::query(
         "INSERT INTO bookings (id, restaurant_id, guest_id, seating_date, seating_starts,
             seating_ends, arrival_at, party_size, requested_area_id, combination_id,
-            status, channel, language, note, expires_at, seating_name)
+            status, channel, language, note, expires_at, seating_name,
+            contact_name, contact_phone, contact_email)
          VALUES ($1, current_restaurant_id(), $2, $3::date, $4::timestamptz,
             $5::timestamptz, $6::timestamptz, $7, $8, $9, $10, $11, $12, $13,
-            $14::timestamptz, $15)",
+            $14::timestamptz, $15, $16, $17, $18)",
     )
     .bind(id)
     .bind(guest)
@@ -407,6 +408,9 @@ async fn create(
     .bind(&note)
     .bind(expires_at.map(|t| t.to_string()))
     .bind(sqlx::types::Json(&seating.name))
+    .bind(contact.as_ref().map(|c| &c.name))
+    .bind(contact.as_ref().and_then(|c| c.phone.as_ref()))
+    .bind(contact.as_ref().and_then(|c| c.email.as_ref()))
     .execute(&mut *tx)
     .await?;
     // A Guest who books themselves, or whom Staff book with an email address,

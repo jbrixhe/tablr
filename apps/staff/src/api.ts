@@ -213,3 +213,15 @@ export function setOutcome(
 ): Promise<StaffBooking> {
   return call("PUT", `${bookings(restaurant)}/${id}/outcome`, { outcome });
 }
+
+/** Cancels every active Booking of the Seating starting at `starts`. */
+export function cancelSeating(
+  restaurant: string,
+  date: string,
+  starts: string,
+): Promise<{ cancelled: number }> {
+  return call("POST", `/api/restaurants/${restaurant}/seatings/cancel`, {
+    date,
+    starts,
+  });
+}

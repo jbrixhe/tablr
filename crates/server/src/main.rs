@@ -53,6 +53,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         Some("demo") => return tablr_server::demo::run(&db).await,
+        Some("evening") => {
+            return tablr_server::evening::run(&db, args.first().map(String::as_str)).await;
+        }
         Some("agency") => {
             let [email, name] = &args[..] else {
                 return Err("usage: tablr-server agency <email> <name>".into());
@@ -119,7 +122,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some(other) => {
             return Err(format!(
-                "unknown command {other:?}; use serve, seed, demo, agency, invite or pair"
+                "unknown command {other:?}; use serve, seed, demo, evening, agency, invite or pair"
             )
             .into());
         }

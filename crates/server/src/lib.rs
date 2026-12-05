@@ -5,6 +5,7 @@ pub mod admin;
 pub mod auth;
 pub mod config;
 pub mod demo;
+pub mod evening;
 pub mod http;
 pub mod people;
 pub mod public;

@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Button } from "@tablr/ui/components/button";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
-import { BookingSheet, NewBookingSheet } from "./Actions";
-import { day as fetchDay, type Day, type StaffBooking } from "./api";
+import { BookingSheet, NewBookingSheet, SeatingSheet } from "./Actions";
+import { ApiError, day as fetchDay, type Day, type StaffBooking } from "./api";
 import {
   addDays,
   formatDate,
@@ -23,6 +29,42 @@ function dateInAddress(): string {
   return d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : today();
 }
 
+/** Keeps a tablet's screen on while the day is shown, where the browser can. */
+function useWakeLock() {
+  useEffect(() => {
+    let lock: WakeLockSentinel | null = null;
+    const take = () => {
+      if (document.visibilityState !== "visible") return;
+      navigator.wakeLock?.request("screen").then(
+        (l) => (lock = l),
+        () => {},
+      );
+    };
+    take();
+    document.addEventListener("visibilitychange", take);
+    return () => {
+      document.removeEventListener("visibilitychange", take);
+      lock?.release().catch(() => {});
+    };
+  }, []);
+}
+
+type Open =
+  | { kind: "booking"; id: string }
+  | { kind: "new" }
+  | { kind: "walk-in" }
+  | { kind: "seating"; starts: string; title: string; count: number };
+
+/** What the Seatings need to show their Bookings. */
+type View = {
+  w: Words;
+  tableNames: Map<string, string>;
+  /** Bookings that appeared while the day was shown, until opened. */
+  fresh: Set<string>;
+  onOpen: (b: StaffBooking) => void;
+  onCancelSeating: (starts: string, title: string, count: number) => void;
+};
+
 /** A day of service: each Seating with its Bookings. */
 export function DayView({
   lang,
@@ -40,15 +82,18 @@ export function DayView({
   const [loaded, setLoaded] = useState<{ date: string; day: Day } | null>(null);
   const [failed, setFailed] = useState(false);
   const [reloads, setReloads] = useState(0);
-  const [open, setOpen] = useState<
-    | { kind: "booking"; id: string }
-    | { kind: "new" }
-    | { kind: "walk-in" }
-    | null
-  >(null);
+  const [open, setOpen] = useState<Open | null>(null);
+  const [fresh, setFresh] = useState<Set<string>>(new Set());
+  // The Bookings already seen on this day, and whether the next read follows
+  // a change made here (whose Bookings are not news).
+  const seen = useRef<{ key: string; ids: Set<string> } | null>(null);
+  const ownChange = useRef(false);
+  useWakeLock();
+
   const close = useCallback(() => setOpen(null), []);
   const done = () => {
     setOpen(null);
+    ownChange.current = true;
     setReloads((n) => n + 1);
   };
 
@@ -57,14 +102,39 @@ export function DayView({
     url.searchParams.set("date", date);
     history.replaceState(null, "", url);
     let current = true;
+    const key = `${restaurant} ${date}`;
     const load = () =>
       fetchDay(restaurant, date).then(
         (day) => {
           if (!current) return;
+          const ids = day.bookings.map((b) => b.id);
+          if (seen.current?.key !== key || ownChange.current) {
+            if (seen.current?.key !== key) setFresh(new Set());
+            seen.current = {
+              key,
+              ids: new Set([
+                ...(seen.current?.key === key ? seen.current.ids : []),
+                ...ids,
+              ]),
+            };
+            ownChange.current = false;
+          } else {
+            const known = seen.current.ids;
+            const arrived = ids.filter((id) => !known.has(id));
+            if (arrived.length > 0) {
+              arrived.forEach((id) => known.add(id));
+              setFresh((f) => new Set([...f, ...arrived]));
+            }
+          }
           setLoaded({ date, day });
           setFailed(false);
         },
-        () => current && setFailed(true),
+        (e) => {
+          if (!current) return;
+          // Logged out, or the tablet was unpaired: back to the start.
+          if (e instanceof ApiError && e.status === 401) location.reload();
+          else setFailed(true);
+        },
       );
     load();
     const timer = setInterval(load, REFRESH_MS);
@@ -75,6 +145,23 @@ export function DayView({
   }, [restaurant, date, reloads]);
 
   const day = loaded?.date === date ? loaded.day : null;
+  const toAccept =
+    day?.bookings.filter((b) => b.status === "pending").length ?? 0;
+  const view: View = {
+    w,
+    tableNames: new Map(day?.tables.map((t) => [t.id, t.name])),
+    fresh,
+    onOpen: (b) => {
+      setFresh((f) => {
+        const rest = new Set(f);
+        rest.delete(b.id);
+        return rest;
+      });
+      setOpen({ kind: "booking", id: b.id });
+    },
+    onCancelSeating: (starts, title, count) =>
+      setOpen({ kind: "seating", starts, title, count }),
+  };
 
   return (
     <div className="min-h-screen">
@@ -83,6 +170,11 @@ export function DayView({
           <span className="mr-auto text-lg font-semibold">
             {day?.restaurant ?? loaded?.day.restaurant}
           </span>
+          {toAccept > 0 && (
+            <span className="rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-900">
+              {w.toAccept(toAccept)}
+            </span>
+          )}
           {switcher}
           {onLogOut && (
             <Button variant="ghost" onClick={onLogOut}>
@@ -152,14 +244,10 @@ export function DayView({
         {!day ? (
           !failed && <p className="text-muted-foreground">{w.loading}</p>
         ) : (
-          <Seatings
-            day={day}
-            lang={lang}
-            onOpen={(b) => setOpen({ kind: "booking", id: b.id })}
-          />
+          <Seatings day={day} lang={lang} view={view} />
         )}
       </main>
-      {open && open.kind !== "booking" && (
+      {(open?.kind === "new" || open?.kind === "walk-in") && (
         <NewBookingSheet
           date={date}
           walkIn={open.kind === "walk-in"}
@@ -180,6 +268,18 @@ export function DayView({
           onClose={close}
         />
       )}
+      {open?.kind === "seating" && (
+        <SeatingSheet
+          date={date}
+          starts={open.starts}
+          title={open.title}
+          count={open.count}
+          restaurant={restaurant}
+          w={w}
+          onDone={done}
+          onClose={close}
+        />
+      )}
     </div>
   );
 }
@@ -191,38 +291,44 @@ function selected(day: Day, id: string): StaffBooking | undefined {
 function Seatings({
   day,
   lang,
-  onOpen,
+  view,
 }: {
   day: Day;
   lang: Language;
-  onOpen: (b: StaffBooking) => void;
+  view: View;
 }) {
-  const w = words[lang];
-  const tableNames = new Map(day.tables.map((t) => [t.id, t.name]));
   const starts = new Set(day.seatings.map((s) => s.starts));
   const outside = day.bookings.filter((b) => !starts.has(b.seating_starts));
 
   if (day.seatings.length === 0 && day.bookings.length === 0)
-    return <p className="text-muted-foreground">{w.closed}</p>;
+    return <p className="text-muted-foreground">{view.w.closed}</p>;
   return (
     <>
-      {day.seatings.map((s) => (
-        <SeatingSection
-          key={s.starts}
-          title={`${pick(s.name, lang)} · ${s.starts}–${s.ends}`}
-          bookings={day.bookings.filter((b) => b.seating_starts === s.starts)}
-          tableNames={tableNames}
-          w={w}
-          onOpen={onOpen}
-        />
-      ))}
+      {day.seatings.map((s) => {
+        const bookings = day.bookings.filter(
+          (b) => b.seating_starts === s.starts,
+        );
+        const held = new Set(
+          bookings
+            .filter((b) => ACTIVE.has(b.status) && b.outcome !== "no_show")
+            .flatMap((b) => b.tables),
+        );
+        return (
+          <SeatingSection
+            key={s.starts}
+            starts={s.starts}
+            title={`${pick(s.name, lang)} · ${s.starts}–${s.ends}`}
+            bookings={bookings}
+            free={day.tables.filter((t) => !held.has(t.id)).length}
+            view={view}
+          />
+        );
+      })}
       {outside.length > 0 && (
         <SeatingSection
-          title={w.otherTimes}
+          title={view.w.otherTimes}
           bookings={outside}
-          tableNames={tableNames}
-          w={w}
-          onOpen={onOpen}
+          view={view}
         />
       )}
     </>
@@ -230,27 +336,30 @@ function Seatings({
 }
 
 function SeatingSection({
+  starts,
   title,
   bookings,
-  tableNames,
-  w,
-  onOpen,
+  free,
+  view,
 }: {
+  /** None for the Bookings outside today's Seatings. */
+  starts?: string;
   title: string;
   bookings: StaffBooking[];
-  tableNames: Map<string, string>;
-  w: Words;
-  onOpen: (b: StaffBooking) => void;
+  free?: number;
+  view: View;
 }) {
+  const w = view.w;
   const active = bookings.filter((b) => ACTIVE.has(b.status));
   const ended = bookings.filter((b) => !ACTIVE.has(b.status));
   const covers = active.reduce((n, b) => n + b.party_size, 0);
   return (
     <section aria-label={title}>
-      <div className="mb-2 flex items-baseline justify-between gap-2">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2">
         <h2 className="text-lg font-semibold">{title}</h2>
         <span className="text-sm text-muted-foreground">
           {w.covers(covers)} · {w.bookings(active.length)}
+          {free !== undefined && ` · ${w.freeTables(free)}`}
         </span>
       </div>
       {active.length === 0 ? (
@@ -260,13 +369,7 @@ function SeatingSection({
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-xl bg-background shadow-sm">
           {active.map((b) => (
-            <BookingRow
-              key={b.id}
-              b={b}
-              tableNames={tableNames}
-              w={w}
-              onOpen={onOpen}
-            />
+            <BookingRow key={b.id} b={b} view={view} />
           ))}
         </ul>
       )}
@@ -277,16 +380,21 @@ function SeatingSection({
           </summary>
           <ul className="divide-y divide-border overflow-hidden rounded-xl bg-background opacity-70">
             {ended.map((b) => (
-              <BookingRow
-                key={b.id}
-                b={b}
-                tableNames={tableNames}
-                w={w}
-                onOpen={onOpen}
-              />
+              <BookingRow key={b.id} b={b} view={view} />
             ))}
           </ul>
         </details>
+      )}
+      {starts && active.length > 0 && (
+        <div className="mt-1 text-right">
+          <Button
+            variant="ghost"
+            className="text-muted-foreground"
+            onClick={() => view.onCancelSeating(starts, title, active.length)}
+          >
+            {w.cancelSeating}
+          </Button>
+        </div>
       )}
     </section>
   );
@@ -298,24 +406,15 @@ const BADGE: Record<string, string> = {
   confirmed: "bg-emerald-100 text-emerald-900",
 };
 
-function BookingRow({
-  b,
-  tableNames,
-  w,
-  onOpen,
-}: {
-  b: StaffBooking;
-  tableNames: Map<string, string>;
-  w: Words;
-  onOpen: (b: StaffBooking) => void;
-}) {
-  const tables = b.tables.map((t) => tableNames.get(t) ?? "?").join(" + ");
+function BookingRow({ b, view }: { b: StaffBooking; view: View }) {
+  const w = view.w;
+  const tables = b.tables.map((t) => view.tableNames.get(t) ?? "?").join(" + ");
   return (
     <li aria-label={`${b.arrival} ${b.name ?? w.walkIn}`}>
       <button
         type="button"
         className="flex w-full gap-4 p-4 text-left hover:bg-muted/50"
-        onClick={() => onOpen(b)}
+        onClick={() => view.onOpen(b)}
       >
         <div className="w-14 shrink-0 text-lg font-semibold tabular-nums">
           {b.arrival}
@@ -327,6 +426,11 @@ function BookingRow({
               {w.people(b.party_size)}
             </span>
             <span className="text-muted-foreground">{tables || w.noTable}</span>
+            {view.fresh.has(b.id) && (
+              <span className="rounded bg-primary px-1.5 py-0.5 text-xs font-medium text-primary-foreground">
+                {w.newMark}
+              </span>
+            )}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
             <span

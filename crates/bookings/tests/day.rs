@@ -116,3 +116,31 @@ async fn staff_move_a_booking_to_free_tables_that_seat_it(pool: PgPool) {
             .unwrap();
     assert_eq!(events, 0);
 }
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn staff_see_the_name_given_for_each_booking(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    let r = restaurant(&db, SALLE).await;
+    let first = create_booking(&db, &r.public, online(2, at(19, 0), marie()), now())
+        .await
+        .unwrap();
+    // (One active Booking per Guest and Seating.)
+    cancel(&db, &r.staff, first.id, now()).await.unwrap();
+    // Marie's phone number, another name: the same Guest to Tablr, but the
+    // restaurant expects Léa.
+    let mut lea = online(2, at(20, 0), marie());
+    let details = lea.guest.as_mut().unwrap();
+    details.name = "Léa Vermeulen".into();
+    details.email = Some("lea@example.be".into());
+    let b = create_booking(&db, &r.public, lea, now()).await.unwrap();
+
+    let day = bookings_on(&db, &r.staff, FRIDAY).await.unwrap();
+    let seen = day.iter().find(|d| d.booking.id == b.id).unwrap();
+    assert_eq!(seen.name.as_deref(), Some("Léa Vermeulen"));
+    assert_eq!(seen.email.as_deref(), Some("lea@example.be"));
+    assert_eq!(seen.phone.as_deref(), Some("+32475123456"));
+    assert_eq!(
+        day.iter().map(|d| d.name.as_deref()).collect::<Vec<_>>(),
+        [Some("Marie Dubois"), Some("Léa Vermeulen")]
+    );
+}
