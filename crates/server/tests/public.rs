@@ -51,10 +51,23 @@ async fn fake_turnstile() -> String {
     url
 }
 
+/// A stand-in for the built Booking Widget.
+fn widget_dir() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("tablr-widget-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("tablr-booking.js"),
+        "customElements.define('tablr-booking', class extends HTMLElement {});",
+    )
+    .unwrap();
+    dir
+}
+
 struct World {
     app: Router,
     base: String,
     friday: String,
+    id: String,
 }
 
 async fn world(pool: PgPool) -> World {
@@ -82,6 +95,8 @@ async fn world(pool: PgPool) -> World {
     };
     let app = app(AppState {
         db,
+        public_url: "http://localhost:8000".into(),
+        widget_dir: Some(widget_dir()),
         auth: None,
         accounts: None,
         turnstile: Some(turnstile),
@@ -90,6 +105,7 @@ async fn world(pool: PgPool) -> World {
         app,
         base: format!("/api/public/restaurants/{id}"),
         friday: friday.to_string(),
+        id: id.to_string(),
     }
 }
 
@@ -314,4 +330,118 @@ async fn any_site_may_call_the_public_api(pool: PgPool) {
         .await;
     assert_eq!(booked.status, StatusCode::CREATED, "{:?}", booked.body);
     assert_eq!(booked.headers["access-control-allow-origin"], "*");
+}
+
+impl World {
+    async fn get(
+        &self,
+        uri: &str,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, axum::http::HeaderMap, String) {
+        let mut request = Request::get(uri);
+        for (k, v) in headers {
+            request = request.header(*k, *v);
+        }
+        let response = self
+            .app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            headers,
+            String::from_utf8_lossy(&bytes).into_owned(),
+        )
+    }
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn a_booking_link_opens_the_widget_already_filled_in(pool: PgPool) {
+    let w = world(pool).await;
+    let info = w.send("GET", "", None, &[]).await;
+    let link = info.body["booking_link"].as_str().unwrap().to_owned();
+    assert_eq!(link, format!("http://localhost:8000/book/{}", w.id));
+
+    let uri = format!("/book/{}?date={}&party=4&lang=en", w.id, w.friday);
+    let (status, headers, page) = w.get(&uri, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains(&format!(
+            r#"<tablr-booking restaurant="{}" lang="en" date="{}" party="4"></tablr-booking>"#,
+            w.id, w.friday
+        )),
+        "{page}"
+    );
+    assert!(page.contains(r#"<html lang="en">"#));
+    assert!(page.contains("<title>Restaurant Démo</title>"));
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+
+    // A language the Restaurant does not offer falls back to its first.
+    let (_, _, page) = w.get(&format!("/book/{}?lang=xx", w.id), &[]).await;
+    assert!(page.contains(r#"lang="fr""#));
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn a_booking_link_cannot_inject_markup(pool: PgPool) {
+    let w = world(pool).await;
+    let uri = format!(
+        "/book/{}?party=%22%3E%3Cscript%3Ealert(1)%3C/script%3E",
+        w.id
+    );
+    let (status, _, page) = w.get(&uri, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!page.contains("<script>alert"), "{page}");
+    assert!(page.contains(r#"party="&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;""#));
+
+    let (status, _, _) = w.get(&format!("/book/{}", uuid::Uuid::nil()), &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn any_site_may_load_the_widget_script(pool: PgPool) {
+    let w = world(pool).await;
+    let (status, headers, body) = w
+        .get(
+            "/widget/tablr-booking.js",
+            &[("origin", "https://chezmarie.be")],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("tablr-booking"));
+    assert_eq!(headers["access-control-allow-origin"], "*");
+    assert_eq!(headers["cache-control"], "public, max-age=300");
+    assert!(
+        headers["content-type"]
+            .to_str()
+            .unwrap()
+            .contains("javascript")
+    );
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn a_restaurant_website_gets_its_schema_org_data(pool: PgPool) {
+    let w = world(pool).await;
+    let (status, headers, body) = w
+        .get(
+            &format!("/api/public/restaurants/{}/schema.org?lang=en", w.id),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "application/ld+json");
+    let doc: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(doc["@type"], "Restaurant");
+    assert_eq!(doc["name"], "Restaurant Démo");
+    assert!(doc["openingHoursSpecification"].as_array().unwrap().len() >= 6);
+    assert_eq!(
+        doc["potentialAction"]["target"]["urlTemplate"],
+        format!(
+            "http://localhost:8000/book/{}?date={{date}}&party={{party}}&lang=en",
+            w.id
+        )
+    );
 }

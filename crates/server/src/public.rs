@@ -134,6 +134,10 @@ struct RestaurantInfo {
     cancellation_policy: Translated,
     /// For the Turnstile widget; `null` when the bot check is off.
     turnstile_site_key: Option<String>,
+    /// The Restaurant's Booking Link: add `?date=2027-01-15&party=4`, and
+    /// optionally `&area=<id>&lang=nl`, to hand a Guest a pre-filled
+    /// Booking Widget.
+    booking_link: String,
 }
 
 /// A Restaurant, as Guests see it.
@@ -167,6 +171,7 @@ async fn restaurant_info(
         booking_note: p.booking_note,
         cancellation_policy: p.cancellation_policy,
         turnstile_site_key: state.turnstile.as_ref().map(|t| t.site_key.clone()),
+        booking_link: crate::site::booking_link(&state, actor.restaurant),
     }))
 }
 

@@ -146,7 +146,7 @@ describe("booking a table", () => {
     });
     expect(
       screen.getByRole("link", { name: "Modifier ou annuler ma réservation" }),
-    ).toHaveAttribute("href", `${SERVER}/book/${R}#manage=tok-123`);
+    ).toHaveAttribute("href", `${SERVER}/book/${R}?lang=fr#manage=tok-123`);
   });
 
   it("says when the time was just taken, and lets the Guest pick another", async () => {

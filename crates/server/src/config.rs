@@ -23,6 +23,9 @@ pub struct Config {
     /// `TABLR_TURNSTILE_SITE_KEY` and `TABLR_TURNSTILE_SECRET`, both or
     /// neither: the Booking Widget's bot check.
     pub turnstile: Option<TurnstileKeys>,
+    /// `TABLR_WIDGET_DIR`: the built Booking Widget; default
+    /// `apps/widget/dist` when it exists.
+    pub widget_dir: Option<std::path::PathBuf>,
 }
 
 /// Cloudflare Turnstile keys. The secret never shows in `Debug`.
@@ -182,6 +185,13 @@ impl Config {
             oidc,
             rauthy_admin,
             turnstile,
+            widget_dir: lookup("TABLR_WIDGET_DIR")
+                .filter(|v| !v.is_empty())
+                .map(Into::into)
+                .or_else(|| {
+                    let built = std::path::PathBuf::from("apps/widget/dist");
+                    built.is_dir().then_some(built)
+                }),
         })
     }
 }
@@ -215,6 +225,7 @@ mod tests {
                 oidc: None,
                 rauthy_admin: None,
                 turnstile: None,
+                widget_dir: None,
             })
         );
     }

@@ -88,6 +88,8 @@ async fn world(pool: PgPool) -> World {
     World {
         app: app(AppState {
             db: db.clone(),
+            public_url: "http://localhost:8000".into(),
+            widget_dir: None,
             auth: Some(auth),
             accounts: None,
             turnstile: None,
@@ -420,6 +422,8 @@ async fn a_sensitive_action_confirmation_asks_rauthy_again(pool: PgPool) {
 async fn without_an_identity_server_nobody_logs_in(pool: PgPool) {
     let off = app(AppState {
         db: Db::from_pool(pool),
+        public_url: "http://localhost:8000".into(),
+        widget_dir: None,
         auth: None,
         accounts: None,
         turnstile: None,
