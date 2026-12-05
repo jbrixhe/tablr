@@ -578,3 +578,16 @@ async fn the_tablet_reads_the_layout_and_profile_but_cannot_change_them(pool: Pg
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn the_tablet_sees_which_emails_go_out_but_cannot_change_them(pool: PgPool) {
+    let t = tablet(pool).await;
+    let (status, now) = t.call("GET", "/emails", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = t.call("PUT", "/emails", Some(now)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for path in ["/members", "/devices", "/audit-log"] {
+        let (status, _) = t.call("GET", path, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+}

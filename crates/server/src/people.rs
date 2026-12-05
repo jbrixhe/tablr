@@ -1,5 +1,5 @@
-//! People and devices of a Restaurant, over HTTP: Members, Paired Devices and
-//! the Audit Log. Changes are Sensitive Actions: without a recent
+//! People and devices of a Restaurant, over HTTP: Members, Paired Devices,
+//! the emails the Restaurant gets, and the Audit Log. Changes are Sensitive Actions: without a recent
 //! confirmation they answer 403 `confirmation_required`; the browser then
 //! goes to `/auth/confirm?return_to=…` and tries again.
 
@@ -15,6 +15,9 @@ use tablr_identity::{
     audit::{Entry, audit_log},
     devices::{self, Device, PairingCode},
     memberships::{self, Invitation, Member},
+};
+use tablr_notifications::settings::{
+    NotificationSettings, notification_settings, set_notification_settings,
 };
 use tablr_platform::{
     actor::{DeviceId, PersonId, Role},
@@ -36,6 +39,34 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(start_pairing))
         .routes(routes!(revoke_device))
         .routes(routes!(read_audit_log))
+        .routes(routes!(emails, change_emails))
+}
+
+/// Which emails the Restaurant gets about its Bookings, and where. Staff
+/// may read them.
+#[utoipa::path(get, path = "/api/restaurants/{restaurant}/emails",
+    params(("restaurant" = String, Path)),
+    responses((status = 200, body = Object), (status = 403, body = ErrorBody)))]
+async fn emails(
+    State(state): State<AppState>,
+    InRestaurant(actor): InRestaurant,
+) -> Result<Json<NotificationSettings>, ApiError> {
+    Ok(Json(notification_settings(&state.db, &actor).await?))
+}
+
+/// Changes them. A Sensitive Action: where Guests' details are sent.
+#[utoipa::path(put, path = "/api/restaurants/{restaurant}/emails",
+    params(("restaurant" = String, Path)), request_body = Object,
+    responses((status = 200, body = Object), (status = 403, body = ErrorBody),
+        (status = 422, body = ErrorBody)))]
+async fn change_emails(
+    State(state): State<AppState>,
+    InRestaurant(actor): InRestaurant,
+    Json(body): Json<NotificationSettings>,
+) -> Result<Json<NotificationSettings>, ApiError> {
+    Ok(Json(
+        set_notification_settings(&state.db, &actor, body).await?,
+    ))
 }
 
 fn role(s: &str) -> Result<Role, ApiError> {

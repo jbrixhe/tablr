@@ -943,3 +943,28 @@ async fn a_confirmed_manager_sets_up_tables_and_the_profile(pool: PgPool) {
     let refused = send("PUT", format!("{base}/profile"), Some(p)).await;
     assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn a_confirmed_manager_chooses_the_restaurants_emails(pool: PgPool) {
+    use serde_json::json;
+    let w = world(pool).await;
+    let cookie = w.log_in(marie()).await.unwrap();
+    let uri = format!("/api/restaurants/{}/emails", w.restaurant);
+    let c = session(&cookie);
+    let now = w.send("GET", &uri, Some(&c), None, &[]).await;
+    assert_eq!(
+        now.body,
+        json!({ "email": null, "new_bookings": true, "changes": true,
+                "cancellations": true, "morning_summary": true })
+    );
+    let chosen = json!({ "email": " Salle@ChezMarie.be ", "new_bookings": true,
+        "changes": false, "cancellations": true, "morning_summary": false });
+    let saved = w.send("PUT", &uri, Some(&c), Some(chosen), &[]).await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    assert_eq!(saved.body["email"], "salle@chezmarie.be");
+    assert_eq!(saved.body["changes"], false);
+    let bad = json!({ "email": "not an address", "new_bookings": true,
+        "changes": true, "cancellations": true, "morning_summary": true });
+    let refused = w.send("PUT", &uri, Some(&c), Some(bad), &[]).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
