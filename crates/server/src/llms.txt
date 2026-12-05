@@ -1,0 +1,80 @@
+# Tablr: booking a table for a Guest
+
+> Tablr takes table bookings for independent restaurants in Belgium and nearby. This guide is for AI Assistants booking on behalf of a person (the Guest), and for developers. Every address below is under {base}. No key, login or cookie is needed.
+
+The machine-readable description is the OpenAPI document: {base}/api/public/openapi.json
+
+## The three steps
+
+1. **Find the restaurant**: `GET {base}/api/public/directory`, with any of:
+   - `name`: part of the name;
+   - `city`;
+   - `cuisine`: a key such as `belgian`;
+   - `price_at_most`: 1 (€) to 4 (€€€€);
+   - `features`: comma-separated keys, all required;
+   - `near=latitude,longitude`, with `within_km` (default 10);
+   - `lang`: the language of the labels, `fr`, `nl`, `en` or `de`.
+
+   Case and accents do not matter. At most 20 restaurants come back, each with its `api` address and `booking_link`. A restaurant's own website also carries its `api` address in its schema.org data (the ReserveAction's second target).
+
+2. **See when it can seat them**: `GET {api}/availability?date=2027-01-15&party_size=4`. You get the Seatings of that date (for example lunch and dinner), each with:
+   - its `arrival_times`;
+   - an `offer`:
+     - `book`: confirmed at once;
+     - `request`: the restaurant decides;
+     - `full`.
+
+   `GET {api}` describes the restaurant:
+   - `languages`;
+   - `areas` (a terrace, a room: optional, pass `area` to ask for one);
+   - `largest_online_party`;
+   - `booking_window_days`;
+   - `phone`;
+   - `booking_note`;
+   - `cancellation_policy`.
+
+   Tell the Guest the booking note and cancellation policy before booking.
+
+3. **Book it**: `POST {api}/bookings` with JSON. Do not send `turnstile`: that is for the restaurant's own widget.
+
+   ```json
+   {
+     "date": "2027-01-15",
+     "arrival": "19:30",
+     "party_size": 4,
+     "name": "Marie Dubois",
+     "email": "marie@example.be",
+     "phone": "+32475123456",
+     "language": "fr",
+     "note": "One vegetarian, a high chair please"
+   }
+   ```
+
+   The answer (201) is the booking, with `status`:
+   - `unverified`: Tablr has emailed the Guest a link to confirm it. The table is held for 15 minutes (`expires_at`); if the Guest does not confirm by then, the booking lapses. **Tell the Guest to open the email from the restaurant and confirm.** A booking for a large party then waits for the restaurant to accept it.
+   - `pending`: the Seating's `offer` was `request`. The restaurant decides, and emails the Guest either way.
+   - The Guest manages the booking (change, cancel) from the links in the restaurant's emails. You do not receive those links.
+
+## Or let the Guest book themselves
+
+Hand them the restaurant's `booking_link`, filled in: `{booking_link}?date=2027-01-15&party=4`, optionally `&lang=nl` and `&area=<id>`. It opens the restaurant's own booking page, already filled in.
+
+## Please
+
+- Book only when the Guest asked you to, with their own name, email address and phone number. Never invent or reuse details: the restaurant calls and emails the Guest, and keeps their record.
+- One booking per Guest and Seating: a second one for the same Guest is refused (`already_booked`).
+- Larger parties than `largest_online_party` are refused (`call_the_restaurant`): give the Guest the restaurant's `phone`.
+- Use the Guest's language when the restaurant offers it (`language`). The restaurant's emails to the Guest are written in it.
+
+## When it goes wrong
+
+Errors come as `{"error": "<code>", "message": "<in English>"}`:
+
+| Code | What to do |
+|---|---|
+| `full` (409) | Nothing fits at that time: offer another arrival time or date. |
+| `no_such_arrival` (409) | The time is not one of the `arrival_times`. |
+| `already_booked` (409) | The Guest already has a booking in that Seating. |
+| `call_the_restaurant` (422) | The party is too large to book online: give the Guest the restaurant's phone number. |
+| `invalid` (422) | A field is wrong, such as a date outside the booking window or too soon; `message` says which. |
+| `not_found` (404) | No such restaurant. |

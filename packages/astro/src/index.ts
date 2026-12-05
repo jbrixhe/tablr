@@ -68,3 +68,25 @@ export function widgetAttributes(
   for (const [name, value] of optional) if (value) attributes[name] = value;
   return attributes;
 }
+
+/**
+ * Links for the page's <head> telling AI Assistants and developers where
+ * Tablr's public API is described (RFC 8631): its OpenAPI document, and the
+ * guide written for them.
+ */
+export function apiLinks(
+  server: string,
+): { rel: string; href: string; type: string }[] {
+  return [
+    {
+      rel: "service-desc",
+      href: `${base(server)}/api/public/openapi.json`,
+      type: "application/openapi+json",
+    },
+    {
+      rel: "service-doc",
+      href: `${base(server)}/llms.txt`,
+      type: "text/markdown",
+    },
+  ];
+}

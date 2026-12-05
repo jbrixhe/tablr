@@ -213,11 +213,19 @@ async fn schema(
     let r = restaurant(&state.db, &actor).await?;
     let p = profile(&state.db, &actor).await?;
     let weekly = weekly_schedule(&state.db, &actor).await?;
+    let base = state.public_url.trim_end_matches('/');
+    let link = booking_link(&state, id);
+    let api = format!("{base}/api/public/restaurants/{id}");
+    let guide = format!("{base}/llms.txt");
     let doc = schema_org::restaurant(
         &r,
         &p,
         &weekly,
-        &booking_link(&state, id),
+        schema_org::Links {
+            booking_link: &link,
+            api: &api,
+            guide: &guide,
+        },
         q.lang.as_deref().unwrap_or(""),
     );
     Ok(([(header::CONTENT_TYPE, "application/ld+json")], Json(doc)))

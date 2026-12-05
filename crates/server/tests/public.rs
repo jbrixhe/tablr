@@ -439,7 +439,7 @@ async fn a_restaurant_website_gets_its_schema_org_data(pool: PgPool) {
     assert_eq!(doc["name"], "Restaurant Démo");
     assert!(doc["openingHoursSpecification"].as_array().unwrap().len() >= 6);
     assert_eq!(
-        doc["potentialAction"]["target"]["urlTemplate"],
+        doc["potentialAction"]["target"][0]["urlTemplate"],
         format!(
             "http://localhost:8000/book/{}?date={{date}}&party={{party}}&lang=en",
             w.id
@@ -605,4 +605,73 @@ async fn an_ai_assistant_finds_restaurants_in_the_directory(pool: PgPool) {
 
     assert_eq!(find("near=here").await.0, StatusCode::BAD_REQUEST);
     assert_eq!(find("price_at_most=9").await.0, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn ai_assistants_find_a_guide_to_the_public_api(pool: PgPool) {
+    let w = world(pool).await;
+    let get = |uri: String| {
+        let app = w.app.clone();
+        async move {
+            let response = app
+                .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let headers = response.headers().clone();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+        }
+    };
+
+    let (status, headers, guide) = get("/llms.txt".into()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/markdown")
+    );
+    assert!(guide.contains("GET http://localhost:8000/api/public/directory"));
+    assert!(!guide.contains("{base}"));
+
+    let (status, headers, doc) = get("/api/public/openapi.json".into()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    let doc: Value = serde_json::from_str(&doc).unwrap();
+    let paths: Vec<&String> = doc["paths"].as_object().unwrap().keys().collect();
+    assert!(
+        paths.iter().all(|p| p.starts_with("/api/public/")),
+        "{paths:?}"
+    );
+    // Every endpoint the guide sends assistants to is in the public API.
+    for path in [
+        "/api/public/directory",
+        "/api/public/restaurants/{restaurant}",
+        "/api/public/restaurants/{restaurant}/availability",
+        "/api/public/restaurants/{restaurant}/bookings",
+    ] {
+        assert!(paths.iter().any(|p| *p == path), "{path} missing");
+    }
+    for step in [
+        "{api}/availability?date=",
+        "POST {api}/bookings",
+        "`GET {api}`",
+    ] {
+        assert!(guide.contains(step), "the guide no longer says {step}");
+    }
+
+    // A Restaurant's website points assistants at the API and the guide.
+    let (_, _, schema) = get(format!("/api/public/restaurants/{}/schema.org", w.id)).await;
+    let schema: Value = serde_json::from_str(&schema).unwrap();
+    let api = &schema["potentialAction"]["target"][1];
+    assert_eq!(
+        api["urlTemplate"],
+        format!(
+            "http://localhost:8000/api/public/restaurants/{}/bookings",
+            w.id
+        )
+    );
+    assert_eq!(api["httpMethod"], "POST");
+    assert_eq!(api["url"], "http://localhost:8000/llms.txt");
 }
