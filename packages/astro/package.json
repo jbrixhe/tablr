@@ -1,0 +1,22 @@
+{
+  "name": "@tablr/astro",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./TablrBooking.astro": "./src/TablrBooking.astro"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "astro": "^7.4.14",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "astro": "^7.4.14"
+  }
+}

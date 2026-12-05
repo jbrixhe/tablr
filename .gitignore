@@ -19,3 +19,4 @@ result-*
 
 # Local Rauthy secrets (dev/rauthy/setup.sh)
 /dev/rauthy/local/
+.astro/

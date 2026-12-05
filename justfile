@@ -37,6 +37,14 @@ run:
 widget:
     cd apps/widget && pnpm dev
 
+# A Restaurant's Astro website with the widget (http://localhost:4321), against `just run`
+demo-site:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export TABLR_SERVER="${TABLR_SERVER:-http://localhost:8000}"
+    export TABLR_RESTAURANT="${TABLR_RESTAURANT:-$(cargo run -q -p tablr-server -- seed | grep -oE '[0-9a-f]{8}-[0-9a-f-]{27}')}"
+    cd apps/demo-site && pnpm dev
+
 # Start Rauthy for logins (http://localhost:8080/auth/v1/) and Mailcrab for its emails (http://localhost:1080)
 auth:
     dev/rauthy/setup.sh

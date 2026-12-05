@@ -1,0 +1,19 @@
+---
+/**
+ * A Restaurant's Booking Widget, plus its schema.org data for search engines
+ * and AI Assistants, fetched from Tablr when the site is built (ADR 0002).
+ * Tablr rebuilds the site through its deploy hook when the Restaurant Profile
+ * or Weekly Schedule changes.
+ *
+ *   <TablrBooking server="https://book.example.be" restaurant="…" lang="fr" brand="#7a1f2b" />
+ */
+import { base, fetchSchema, jsonForScript, widgetAttributes, type TablrBookingProps } from "./index";
+
+type Props = TablrBookingProps;
+const props = Astro.props;
+const schema = await fetchSchema(props);
+---
+
+<script type="application/ld+json" set:html={jsonForScript(schema)} is:inline />
+<script type="module" src={`${base(props.server)}/widget/tablr-booking.js`} is:inline></script>
+<tablr-booking {...widgetAttributes(props)}></tablr-booking>

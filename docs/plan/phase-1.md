@@ -119,7 +119,7 @@ The heart of Tablr. Built and tested without any UI.
 
 Waiting for hosting: Rauthy deployed behind the Tunnel, and Cloudflare Access in front of the Agency's pages. Until the Agency has pages (M6), it uses `tablr-server agency` and `tablr-server invite`.
 
-### M4: Guest booking (widget and Booking Link)
+### M4: Guest booking (widget and Booking Link) ✅ (except edge rate limiting, which waits for hosting)
 
 - Public booking API: availability, create, and a "manage my booking" token for change and cancel.
 - Booking Widget: React with `packages/ui`, shipped as a web component in a Shadow DOM (its stylesheet injected into the shadow root), themed with CSS variables per Restaurant, translated, protected by Turnstile; also served as the hosted page behind the Booking Link (date, Party Size, Area and language pre-filled).
@@ -127,7 +127,9 @@ Waiting for hosting: Rauthy deployed behind the Tunnel, and Cloudflare Access in
 - `<TablrBooking>` Astro component: widget tag plus schema.org data built from the Restaurant Profile and Weekly Schedule; rebuild webhook (Cloudflare Pages deploy hook) when they change.
 - Rate limiting at the Cloudflare edge.
 
-**Demo:** a Guest books from a test Astro site and from a Booking Link, then changes and cancels from the manage link.
+**Demo:** a Guest books from a test Astro site and from a Booking Link, then changes and cancels from the manage link. Run it with `just db && just run`, then `just demo-site` (http://localhost:4321) and a Booking Link such as http://localhost:8000/book/<id>?date=…&party=4&lang=en; the confirmation's Manage Link changes or cancels.
+
+Waiting for hosting: rate limiting at the Cloudflare edge, real Turnstile keys, and each Restaurant's Cloudflare Pages deploy hook (`tablr-server site-hook <id> <url>`).
 
 ### M5: Notifications
 
@@ -256,3 +258,6 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D33 (M4, Booking Link):** `{Tablr}/book/{restaurant}?date=…&party=…&area=…&lang=…`, served by Tablr itself with the widget; the Manage Link is the same page with `?lang=` and `#manage=<token>`. The page is `noindex` and sends no Referer. The public API's Restaurant answer includes the Booking Link, so AI Assistants can build one.
 - **D34 (M4, schema.org):** Tablr builds each Restaurant's JSON-LD (`/api/public/restaurants/{id}/schema.org?lang=`) from its Profile and Weekly Schedule, with Seatings as opening hours and a ReserveAction to the Booking Link. Schedule Exceptions are left out for now.
 - **D35 (M4, Booking Link):** the hosted page uses the neutral look until a Restaurant's own look (brand colour, font) is stored with its setup in M6; embedded widgets already take it from their attributes.
+- **D36 (M4, site rebuilds):** a Restaurant's deploy hook is kept where Tablr's request role cannot read it. Database triggers mark the site changed when its Profile, Weekly Schedule, name or languages change; the hook is called once changes have been quiet for a minute, and a failed call is retried ten minutes later. The Agency sets the hook with `tablr-server site-hook` until it has pages (M6).
+- **D37 (M4, Astro):** `<TablrBooking>` fetches the schema.org data when the site is built, and a failed fetch fails the build: publishing stale opening hours is worse than keeping the previous build.
+- **D38 (M4, demo site):** `apps/demo-site` builds only against a running Tablr, so CI does not build it; CI runs the component's tests, which render it with Astro's container.
