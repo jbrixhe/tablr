@@ -133,6 +133,8 @@ Waiting for hosting: rate limiting at the Cloudflare edge, real Turnstile keys, 
 
 ### M5: Notifications
 
+Done so far (5a): the outbox, sending by SMTP with retries, and the Guest's first email (confirmation, "please confirm" for AI Assistant Bookings, request received), viewable in Mailcrab with `just auth && just run`.
+
 - Transactional outbox: emails are queued in the Booking's transaction and sent after commit.
 - Brevo integration; each Restaurant's domain verified once, its DNS records added through the Cloudflare API; replies go to the Restaurant's own inbox.
 - Guest emails, branded and translated: confirmation, "please confirm" (AI Assistant Bookings), request received, declined, changed or cancelled by the Restaurant, 24-hour reminder with the manage link.
@@ -261,3 +263,7 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D36 (M4, site rebuilds):** a Restaurant's deploy hook is kept where Tablr's request role cannot read it. Database triggers mark the site changed when its Profile, Weekly Schedule, name or languages change; the hook is called once changes have been quiet for a minute, and a failed call is retried ten minutes later. The Agency sets the hook with `tablr-server site-hook` until it has pages (M6).
 - **D37 (M4, Astro):** `<TablrBooking>` fetches the schema.org data when the site is built, and a failed fetch fails the build: publishing stale opening hours is worse than keeping the previous build.
 - **D38 (M4, demo site):** `apps/demo-site` builds only against a running Tablr, so CI does not build it; CI runs the component's tests, which render it with Astro's container.
+- **D39 (M5, sending):** emails go out over SMTP: Mailcrab locally, Brevo's SMTP relay in production (`TABLR_SMTP_URL`, `TABLR_MAIL_FROM`). Until a Restaurant's own domain is verified with Brevo, its emails come from Tablr's address under the Restaurant's name, and replies go to the Restaurant's email from its Profile.
+- **D40 (M5, Staff Bookings):** a Booking Staff make with the Guest's email address gets the same confirmation and Manage Link as an online one. A Booking recorded once its arrival time has passed (a walk-in) emails nobody.
+- **D41 (M5, recipient):** emails about a Booking go to the name and address given for that Booking, even when its phone number ties it to a Guest known by another address.
+- **D42 (M5, failures):** an email the mail server refuses is tried again after 1, 5 and 15 minutes, 1 hour and 4 hours, then given up. Once sent or given up, an email's text (which holds the Manage Link) is deleted; who it went to and when stays.

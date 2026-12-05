@@ -23,6 +23,9 @@ pub struct Config {
     /// `TABLR_TURNSTILE_SITE_KEY` and `TABLR_TURNSTILE_SECRET`, both or
     /// neither: the Booking Widget's bot check.
     pub turnstile: Option<TurnstileKeys>,
+    /// `TABLR_SMTP_URL` and `TABLR_MAIL_FROM`, both or neither: where emails
+    /// go out and the address they come from. Without them emails wait.
+    pub mail: Option<Mail>,
     /// `TABLR_WIDGET_DIR`: the built Booking Widget; default
     /// `apps/widget/dist` when it exists.
     pub widget_dir: Option<std::path::PathBuf>,
@@ -40,6 +43,23 @@ impl std::fmt::Debug for TurnstileKeys {
         f.debug_struct("TurnstileKeys")
             .field("site_key", &self.site_key)
             .field("secret", &"<redacted>")
+            .finish()
+    }
+}
+
+/// The SMTP server and From address. The URL can hold a password, so it
+/// never shows in `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Mail {
+    pub smtp_url: String,
+    pub from: String,
+}
+
+impl std::fmt::Debug for Mail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mail")
+            .field("smtp_url", &"<redacted>")
+            .field("from", &self.from)
             .finish()
     }
 }
@@ -177,6 +197,16 @@ impl Config {
             (None, Some(_)) => return Err(ConfigError::Missing("TABLR_TURNSTILE_SITE_KEY")),
         };
 
+        let mail = match (
+            lookup("TABLR_SMTP_URL").filter(|v| !v.is_empty()),
+            lookup("TABLR_MAIL_FROM").filter(|v| !v.is_empty()),
+        ) {
+            (Some(smtp_url), Some(from)) => Some(Mail { smtp_url, from }),
+            (None, None) => None,
+            (Some(_), None) => return Err(ConfigError::Missing("TABLR_MAIL_FROM")),
+            (None, Some(_)) => return Err(ConfigError::Missing("TABLR_SMTP_URL")),
+        };
+
         Ok(Self {
             database_url,
             listen_addr,
@@ -185,6 +215,7 @@ impl Config {
             oidc,
             rauthy_admin,
             turnstile,
+            mail,
             widget_dir: lookup("TABLR_WIDGET_DIR")
                 .filter(|v| !v.is_empty())
                 .map(Into::into)
@@ -225,6 +256,7 @@ mod tests {
                 oidc: None,
                 rauthy_admin: None,
                 turnstile: None,
+                mail: None,
                 widget_dir: None,
             })
         );
@@ -305,9 +337,15 @@ mod tests {
                 ("TABLR_RAUTHY_API_KEY", "tablr$k3ysecret"),
                 ("TABLR_TURNSTILE_SITE_KEY", "0x4AAsite"),
                 ("TABLR_TURNSTILE_SECRET", "0x4AAturn5ecret"),
+                (
+                    "TABLR_SMTP_URL",
+                    "smtp://login:sm7pkey@smtp-relay.brevo.com:587"
+                ),
+                ("TABLR_MAIL_FROM", "reservations@tablr.test"),
             ])
             .unwrap()
         );
+        assert!(!printed.contains("sm7pkey"), "{printed}");
         assert!(!printed.contains("s3cret"), "{printed}");
         assert!(!printed.contains("k3ysecret"), "{printed}");
         assert!(!printed.contains("turn5ecret"), "{printed}");

@@ -35,6 +35,8 @@ type Messages = {
   confirmed: string;
   pending: string;
   unverified: string;
+  verify: string;
+  verified: string;
   manageLink: string;
   keepLink: string;
   bookAgain: string;
@@ -82,6 +84,8 @@ const fr: Messages = {
   confirmed: "C'est réservé ! À bientôt.",
   pending: "Demande envoyée. Le restaurant vous répondra rapidement.",
   unverified: "Confirmez votre réservation avec le lien reçu par e-mail.",
+  verify: "Confirmer ma réservation",
+  verified: "Merci !",
   manageLink: "Modifier ou annuler ma réservation",
   keepLink:
     "Gardez ce lien : il permet de modifier ou d'annuler votre réservation.",
@@ -155,6 +159,8 @@ const nl: Messages = {
   confirmed: "Gereserveerd! Tot binnenkort.",
   pending: "Aanvraag verstuurd. Het restaurant antwoordt u snel.",
   unverified: "Bevestig uw reservering via de link in uw e-mail.",
+  verify: "Mijn reservering bevestigen",
+  verified: "Bedankt!",
   manageLink: "Mijn reservering wijzigen of annuleren",
   keepLink: "Bewaar deze link: hiermee wijzigt of annuleert u uw reservering.",
   bookAgain: "Nieuwe reservering",
@@ -223,6 +229,8 @@ const en: Messages = {
   confirmed: "You're booked! See you soon.",
   pending: "Request sent. The restaurant will answer you soon.",
   unverified: "Confirm your booking with the link we emailed you.",
+  verify: "Confirm my booking",
+  verified: "Thank you!",
   manageLink: "Change or cancel my booking",
   keepLink: "Keep this link: it lets you change or cancel your booking.",
   bookAgain: "Make another booking",
@@ -291,6 +299,8 @@ const de: Messages = {
   confirmed: "Reserviert! Bis bald.",
   pending: "Anfrage gesendet. Das Restaurant antwortet Ihnen bald.",
   unverified: "Bestätigen Sie Ihre Reservierung über den Link in Ihrer E-Mail.",
+  verify: "Meine Reservierung bestätigen",
+  verified: "Danke!",
   manageLink: "Meine Reservierung ändern oder stornieren",
   keepLink:
     "Bewahren Sie diesen Link auf: damit ändern oder stornieren Sie Ihre Reservierung.",

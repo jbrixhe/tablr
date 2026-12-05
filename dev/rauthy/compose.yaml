@@ -17,6 +17,8 @@ services:
     image: marlonb/mailcrab:latest
     ports:
       - "127.0.0.1:1080:1080"
+      # SMTP, for Tablr's own emails (just run).
+      - "127.0.0.1:1025:1025"
 
   rauthy:
     image: ghcr.io/sebadob/rauthy:0.38.0

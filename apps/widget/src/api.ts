@@ -102,6 +102,11 @@ export class Api {
     return this.call("PATCH", "/my-booking", change, token);
   }
 
+  /** The Guest confirms an AI Assistant's Booking, from the emailed link. */
+  verify(token: string): Promise<GuestBooking> {
+    return this.call("POST", "/my-booking/verify", undefined, token);
+  }
+
   cancel(token: string): Promise<GuestBooking> {
     return this.call("DELETE", "/my-booking", undefined, token);
   }

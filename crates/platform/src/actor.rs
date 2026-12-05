@@ -94,4 +94,6 @@ pub enum Privileged {
     Job { name: &'static str },
     /// Logging a person in: finding them and their Memberships.
     Login,
+    /// Turning Booking events into emails and sending them, every few seconds.
+    Outbox,
 }

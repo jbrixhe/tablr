@@ -22,7 +22,9 @@ use tablr_restaurants::{
 
 use crate::{
     BookedSeating, Booking, BookingError, BookingId, Outcome, PENDING_AT_LEAST, PENDING_FOR,
-    PENDING_UNTIL_BEFORE_SEATING, Status, from_micros, lock_day,
+    PENDING_UNTIL_BEFORE_SEATING, Status,
+    events::{self, By, Event},
+    from_micros, lock_day,
 };
 
 /// The Booking `id`, as the Actor's Restaurant has it.
@@ -132,6 +134,7 @@ pub async fn verify(
     if b.expires_at.is_some_and(|at| at <= now) {
         set_status(&mut tx, id, Status::Expired, None, now).await?;
         release(&mut tx, id).await?;
+        events::record(&mut tx, Event::Expired, By::Tablr, id).await?;
         tx.commit().await?;
         return Err(BookingError::NotNow(Status::Expired));
     }
@@ -221,6 +224,9 @@ pub async fn cancel_seating(
         .bind(&ids)
         .execute(&mut *tx)
         .await?;
+    for id in &ids {
+        events::record(&mut tx, Event::Cancelled, By::of(actor), *id).await?;
+    }
     audit::record(
         &mut tx,
         actor,
@@ -262,6 +268,21 @@ pub async fn expire_due(db: &Db, job: &Privileged, now: Timestamp) -> Result<End
         .bind(&ids)
         .execute(&mut *tx)
         .await?;
+    // Across Restaurants: the events take each Booking's own.
+    sqlx::query(
+        "INSERT INTO booking_events (id, restaurant_id, booking_id, kind, by, status)
+         SELECT ids.event, b.restaurant_id, b.id, b.status, 'tablr', b.status
+         FROM unnest($1::uuid[], $2::uuid[]) AS ids (booking, event)
+         JOIN bookings b ON b.id = ids.booking",
+    )
+    .bind(&ids)
+    .bind(
+        ids.iter()
+            .map(|_| events::EventId::new().0)
+            .collect::<Vec<_>>(),
+    )
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Ended {
         expired: ended.iter().filter(|(_, s)| s == "expired").count() as u64,
@@ -472,6 +493,17 @@ pub(crate) async fn finish(
     id: BookingId,
 ) -> Result<Booking, BookingError> {
     by_agency(&mut tx, actor, action, id).await?;
+    let event = match action {
+        "booking.confirmed" => Some(Event::Confirmed),
+        "booking.declined" => Some(Event::Declined),
+        "booking.cancelled" => Some(Event::Cancelled),
+        "booking.verified" => Some(Event::Verified),
+        "booking.changed" => Some(Event::Changed),
+        _ => None,
+    };
+    if let Some(event) = event {
+        events::record(&mut tx, event, By::of(actor), id).await?;
+    }
     let b = load(&mut tx, id, false).await?;
     tx.commit().await?;
     Ok(b)
