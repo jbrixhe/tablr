@@ -207,15 +207,15 @@ fn a_hold_in_another_seating_does_not_block() {
 #[test]
 fn a_combination_needs_all_its_tables_free() {
     let d = demo();
-    let in_salle = Request {
-        area: Some(d.salle),
-        ..guest(7)
-    };
-    // 7 fits T5+T6 (7–12) but also T3+T4 (5–8), which is smaller.
-    let offer = offer_for(&d, &[], &in_salle);
+    // 7 fits T5+T6 (7–12), and T3+T4 and T11+T12 (5–8), which are smaller;
+    // the Salle comes first.
+    let offer = offer_for(&d, &[], &guest(7));
     assert_eq!(tables_of(&offer).combination, Some(d.combination("T3+T4")));
-    let holds = [held(d.table("T4"), &dinner())];
-    let offer = offer_for(&d, &holds, &in_salle);
+    let holds = [
+        held(d.table("T4"), &dinner()),
+        held(d.table("T12"), &dinner()),
+    ];
+    let offer = offer_for(&d, &holds, &guest(7));
     assert_eq!(tables_of(&offer).combination, Some(d.combination("T5+T6")));
 }
 
@@ -232,6 +232,23 @@ fn a_single_table_comes_before_a_combination_of_the_same_size() {
     assert_eq!(
         tables_of(&offer_for(&d, &[], &guest(7))).tables,
         [d.table("T7")]
+    );
+}
+
+#[test]
+fn equal_fits_follow_the_area_order_then_table_numbers() {
+    let mut d = demo();
+    let held_salle = [held(d.table("T1"), &dinner())];
+    // T2 (Salle) before T10 (Terrasse): Salle is the first Area, and 2 < 10.
+    assert_eq!(
+        tables_of(&offer_for(&d, &held_salle, &guest(2))).tables,
+        [d.table("T2")]
+    );
+    // A Manager who puts the Terrasse first fills it first.
+    d.layout.areas.reverse();
+    assert_eq!(
+        tables_of(&offer_for(&d, &[], &guest(2))).tables,
+        [d.table("T10")]
     );
 }
 
