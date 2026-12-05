@@ -23,7 +23,10 @@ use tablr_restaurants::{
     layout::{AreaId, CombinationId, TableId, load_layout, load_restaurant},
     rules,
     schedule::{SeatingOn, load_seatings_on},
+    text::Translated,
 };
+
+pub mod lifecycle;
 
 id!(
     /// A Booking.
@@ -34,11 +37,11 @@ id!(
 /// confirms it by email.
 const UNVERIFIED_FOR: SignedDuration = SignedDuration::from_mins(15);
 /// A Pending Booking is declined automatically after this long…
-const PENDING_FOR: SignedDuration = SignedDuration::from_hours(24);
+pub(crate) const PENDING_FOR: SignedDuration = SignedDuration::from_hours(24);
 /// …or this long before its Seating starts, whichever comes first…
-const PENDING_UNTIL_BEFORE_SEATING: SignedDuration = SignedDuration::from_hours(2);
+pub(crate) const PENDING_UNTIL_BEFORE_SEATING: SignedDuration = SignedDuration::from_hours(2);
 /// …but Staff always get at least this long to answer.
-const PENDING_AT_LEAST: SignedDuration = SignedDuration::from_mins(30);
+pub(crate) const PENDING_AT_LEAST: SignedDuration = SignedDuration::from_mins(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,6 +51,8 @@ pub enum Status {
     Confirmed,
     Cancelled,
     Declined,
+    /// An Unverified Booking the Guest did not confirm in time.
+    Expired,
 }
 
 impl Status {
@@ -58,6 +63,70 @@ impl Status {
             Self::Confirmed => "confirmed",
             Self::Cancelled => "cancelled",
             Self::Declined => "declined",
+            Self::Expired => "expired",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "unverified" => Self::Unverified,
+            "pending" => Self::Pending,
+            "confirmed" => Self::Confirmed,
+            "cancelled" => Self::Cancelled,
+            "declined" => Self::Declined,
+            "expired" => Self::Expired,
+            _ => return None,
+        })
+    }
+
+    /// Whether the Booking still holds (or waits for) its Tables.
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Unverified | Self::Pending | Self::Confirmed)
+    }
+}
+
+/// What happened on the night, recorded by Staff on a Confirmed Booking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Arrived,
+    /// Frees the Booking's Tables for the rest of the Seating (Q79).
+    NoShow,
+}
+
+impl Outcome {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Arrived => "arrived",
+            Self::NoShow => "no_show",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "arrived" => Some(Self::Arrived),
+            "no_show" => Some(Self::NoShow),
+            _ => None,
+        }
+    }
+}
+
+/// The Seating a Booking is for, as it was when booked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BookedSeating {
+    pub name: Translated,
+    pub date: Date,
+    pub starts: Timestamp,
+    pub ends: Timestamp,
+}
+
+impl From<&SeatingOn> for BookedSeating {
+    fn from(s: &SeatingOn) -> Self {
+        Self {
+            name: s.name.clone(),
+            date: s.date,
+            starts: s.starts,
+            ends: s.ends,
         }
     }
 }
@@ -97,7 +166,7 @@ pub struct Booking {
     pub id: BookingId,
     pub status: Status,
     pub guest: Option<GuestId>,
-    pub seating: SeatingOn,
+    pub seating: BookedSeating,
     pub arrival_at: Timestamp,
     pub party_size: i32,
     /// Empty for a party too large for any Table, until Staff give it some.
@@ -105,6 +174,7 @@ pub struct Booking {
     pub combination: Option<CombinationId>,
     /// Unverified: when it lapses; Pending: when it is declined automatically.
     pub expires_at: Option<Timestamp>,
+    pub outcome: Option<Outcome>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -121,6 +191,14 @@ pub enum BookingError {
     Full,
     #[error("this Guest already has a Booking in that Seating")]
     AlreadyBooked,
+    #[error("Booking not found")]
+    NotFound,
+    #[error("not possible for a Booking that is {0:?}")]
+    NotNow(Status),
+    #[error("too late: please contact the Restaurant")]
+    TooLateToChange,
+    #[error("those Tables are no longer free")]
+    TablesTaken,
     #[error(transparent)]
     Database(sqlx::Error),
 }
@@ -176,13 +254,7 @@ pub async fn create_booking(
     // Bookings of one Restaurant and day are made one at a time, so the
     // availability below is still true when the holds are written. The
     // exclusion constraint on holds stays the last line of defence.
-    sqlx::query(
-        "SELECT pg_advisory_xact_lock(hashtextextended(
-            'bookings:' || current_restaurant_id()::text || ':' || $1, 0))",
-    )
-    .bind(new.date.to_string())
-    .execute(&mut *tx)
-    .await?;
+    lock_day(&mut tx, new.date).await?;
 
     let restaurant = load_restaurant(&mut tx).await?;
     let tz = TimeZone::get(&restaurant.time_zone)
@@ -245,7 +317,7 @@ pub async fn create_booking(
         }
     };
 
-    let seating = chosen.seating;
+    let seating = BookedSeating::from(&chosen.seating);
     let (status, assignment) = match (chosen.offer, channel) {
         (Offer::Full, _) => return Err(BookingError::Full),
         (Offer::OnRequest, Channel::Guest) => (Status::Pending, None),
@@ -271,10 +343,7 @@ pub async fn create_booking(
     };
     let expires_at = match status {
         Status::Unverified => Some(now + UNVERIFIED_FOR),
-        Status::Pending => {
-            let deadline = (now + PENDING_FOR).min(seating.starts - PENDING_UNTIL_BEFORE_SEATING);
-            Some(deadline.max(now + PENDING_AT_LEAST))
-        }
+        Status::Pending => Some(lifecycle::pending_deadline(now, seating.starts)),
         _ => None,
     };
     let channel_name = match (channel, new.source) {
@@ -298,10 +367,10 @@ pub async fn create_booking(
     sqlx::query(
         "INSERT INTO bookings (id, restaurant_id, guest_id, seating_date, seating_starts,
             seating_ends, arrival_at, party_size, requested_area_id, combination_id,
-            status, channel, language, note, expires_at)
+            status, channel, language, note, expires_at, seating_name)
          VALUES ($1, current_restaurant_id(), $2, $3::date, $4::timestamptz,
             $5::timestamptz, $6::timestamptz, $7, $8, $9, $10, $11, $12, $13,
-            $14::timestamptz)",
+            $14::timestamptz, $15)",
     )
     .bind(id)
     .bind(guest)
@@ -317,6 +386,7 @@ pub async fn create_booking(
     .bind(&language)
     .bind(&note)
     .bind(expires_at.map(|t| t.to_string()))
+    .bind(sqlx::types::Json(&seating.name))
     .execute(&mut *tx)
     .await?;
 
@@ -349,7 +419,27 @@ pub async fn create_booking(
         tables,
         combination: assignment.and_then(|a| a.combination),
         expires_at,
+        outcome: None,
     })
+}
+
+/// Changes to one Restaurant's Bookings for one day happen one at a time, so
+/// what is read about free Tables stays true until the transaction ends.
+async fn lock_day(tx: &mut Tx, date: Date) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended(
+            'bookings:' || current_restaurant_id()::text || ':' || $1, 0))",
+    )
+    .bind(date.to_string())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// A timestamp read from Postgres as microseconds since 1970.
+fn from_micros(us: i64) -> Result<Timestamp, BookingError> {
+    Timestamp::from_microsecond(us)
+        .map_err(|_| BookingError::Invalid("a time outside jiff's range".into()))
 }
 
 /// The active holds overlapping the given Seatings.
@@ -373,14 +463,10 @@ async fn active_holds(tx: &mut Tx, seatings: &[SeatingOn]) -> Result<Vec<Hold>, 
     .await?;
     rows.into_iter()
         .map(|(table, starts, ends)| {
-            let at = |us| {
-                Timestamp::from_microsecond(us)
-                    .map_err(|_| BookingError::Invalid("a hold outside jiff's range".into()))
-            };
             Ok(Hold {
                 table,
-                starts: at(starts)?,
-                ends: at(ends)?,
+                starts: from_micros(starts)?,
+                ends: from_micros(ends)?,
             })
         })
         .collect()
