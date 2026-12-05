@@ -620,3 +620,8 @@ export function changeGuest(
 ): Promise<GuestRecord> {
   return call("PATCH", `${guests(restaurant)}/${id}`, change);
 }
+
+/** Deletes a Guest at their request: a Manager's Sensitive Action. */
+export function eraseGuest(restaurant: string, id: string): Promise<void> {
+  return call("DELETE", `${guests(restaurant)}/${id}`);
+}

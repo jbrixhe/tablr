@@ -365,6 +365,16 @@ beforeEach(() => {
       }
       const guest = url.match(/\/guests\/([^/?]+)$/);
       if (guest && method === "GET") return reply(200, records[guest[1]]);
+      if (guest && method === "DELETE") {
+        sent.push({ method, url, body: undefined });
+        if (refuse)
+          return reply(refuse === "invalid" ? 422 : 403, {
+            error: refuse,
+            message: "refused",
+          });
+        delete records[guest[1]];
+        return new Response(null, { status: 204 });
+      }
       if (guest && method === "PATCH") {
         const change = JSON.parse(String(init.body));
         sent.push({ method, url, body: change });
@@ -994,6 +1004,69 @@ describe("guest records", () => {
         },
       },
     ]);
+  });
+
+  const signedIn = (role: "manager" | "staff") => {
+    me = {
+      person: "p1",
+      name: "Marie",
+      language: "fr",
+      agency: false,
+      recently_confirmed: true,
+      restaurants: [{ id: CHEZ_MARIE, name: "Chez Marie", role }],
+    };
+    records = { [marie.guest.id]: structuredClone(marie) };
+    days[CHEZ_MARIE] = dayOf("Chez Marie", []);
+    render(<App />);
+  };
+
+  it("are deleted by managers only", async () => {
+    signedIn("staff");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Clients" }));
+    await user.click(
+      await screen.findByRole("button", { name: /Marie Dubois/ }),
+    );
+    const record = await screen.findByRole("dialog", { name: "Fiche client" });
+    await within(record).findByRole("button", { name: "Modifier la fiche" });
+    expect(
+      within(record).queryByRole("button", { name: "Supprimer ce client" }),
+    ).toBeNull();
+  });
+
+  it("lets a manager delete a guest at their request", async () => {
+    signedIn("manager");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Clients" }));
+    await user.click(
+      await screen.findByRole("button", { name: /Marie Dubois/ }),
+    );
+    const record = await screen.findByRole("dialog", { name: "Fiche client" });
+    await user.click(
+      await within(record).findByRole("button", {
+        name: "Supprimer ce client",
+      }),
+    );
+    // A Booking to come stands in the way.
+    refuse = "invalid";
+    await user.click(
+      within(record).getByRole("button", { name: "Supprimer définitivement" }),
+    );
+    expect(await within(record).findByRole("alert")).toHaveTextContent(
+      "annulez-les d'abord",
+    );
+    refuse = null;
+    await user.click(
+      within(record).getByRole("button", { name: "Supprimer définitivement" }),
+    );
+    const list = await screen.findByRole("dialog", { name: "Clients" });
+    expect(within(list).getByRole("status")).toHaveTextContent(
+      "Client supprimé.",
+    );
+    expect(
+      within(list).queryByRole("button", { name: /Marie Dubois/ }),
+    ).toBeNull();
+    expect(sent.filter((r) => r.method === "DELETE")).toHaveLength(2);
   });
 });
 

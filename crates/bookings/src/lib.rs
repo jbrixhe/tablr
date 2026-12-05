@@ -33,6 +33,7 @@ pub mod day;
 pub mod events;
 pub mod lifecycle;
 pub mod manage;
+pub mod privacy;
 pub mod records;
 
 id!(
@@ -189,6 +190,8 @@ pub struct Booking {
 pub enum BookingError {
     #[error("not allowed")]
     Forbidden,
+    #[error("confirm who you are first: this is a Sensitive Action")]
+    NeedsConfirmation,
     #[error("{0}")]
     Invalid(String),
     #[error(transparent)]

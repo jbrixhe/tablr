@@ -113,9 +113,10 @@ pub async fn search_guests(
     let mut tx = db.begin(actor).await?;
     let rows: Vec<SummaryRow> = sqlx::query_as(&format!(
         "{SUMMARY}
-         WHERE $1 = '%%'
+         WHERE g.anonymised_at IS NULL
+           AND ($1 = '%%'
             OR g.name ILIKE $1 OR g.email ILIKE $1
-            OR (length($2) >= 3 AND g.phone LIKE '%' || $2 || '%')
+            OR (length($2) >= 3 AND g.phone LIKE '%' || $2 || '%'))
          GROUP BY g.id
          ORDER BY max(b.seating_starts) DESC NULLS LAST, g.name
          LIMIT 50"
@@ -227,7 +228,11 @@ pub async fn update_guest(
     };
     type Before = (String, Option<String>, Option<String>, Option<String>);
     let before: Before =
-        sqlx::query_as("SELECT name, email, phone, note FROM guests WHERE id = $1 FOR UPDATE")
+        // An anonymised Guest stays anonymous (M8).
+        sqlx::query_as(
+            "SELECT name, email, phone, note FROM guests
+             WHERE id = $1 AND anonymised_at IS NULL FOR UPDATE",
+        )
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?

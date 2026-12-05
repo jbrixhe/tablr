@@ -297,6 +297,7 @@ export function DayView({
           restaurant={restaurant}
           lang={lang}
           w={w}
+          manager={onSettings !== undefined}
           onClose={close}
         />
       )}

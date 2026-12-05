@@ -130,6 +130,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     tokio::spawn(end_overdue_bookings(db.clone()));
     tokio::spawn(purge_expired_sessions(db.clone()));
+    tokio::spawn(forget_what_is_no_longer_needed(db.clone()));
     tokio::spawn(rebuild_websites(db.clone()));
     match &config.mail {
         Some(mail) => {
@@ -289,6 +290,45 @@ async fn purge_expired_sessions(db: Db) {
         if let Err(error) = tablr_identity::devices::purge_expired_pairings(&db, now).await {
             tracing::error!(%error, "could not purge expired pairing codes");
         }
+    }
+}
+
+/// Every hour, the privacy sweeps (M8): Booking notes and private links 30
+/// days after the visit, lapsed Guests, sent emails after 30 days, Audit
+/// Log entries after 12 months. Each is safe to run again.
+async fn forget_what_is_no_longer_needed(db: Db) {
+    let mut every_hour = tokio::time::interval(Duration::from_secs(3600));
+    every_hour.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every_hour.tick().await;
+        let now = jiff::Timestamp::now();
+        let report = |what: &str, done: Result<u64, String>| match done {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(count = n, "privacy: {what}"),
+            Err(error) => tracing::error!(%error, "privacy: could not {what}"),
+        };
+        use tablr_bookings::privacy;
+        let e = |e: &dyn std::fmt::Display| e.to_string();
+        report(
+            "erase old booking notes",
+            privacy::erase_old_notes(&db, now).await.map_err(|x| e(&x)),
+        );
+        report(
+            "anonymise lapsed guests",
+            privacy::anonymise_lapsed(&db, now).await.map_err(|x| e(&x)),
+        );
+        report(
+            "forget sent emails",
+            tablr_notifications::outbox::forget_sent(&db, now)
+                .await
+                .map_err(|x| e(&x)),
+        );
+        report(
+            "forget old audit log entries",
+            tablr_platform::audit::forget_old(&db, now)
+                .await
+                .map_err(|x| e(&x)),
+        );
     }
 }
 

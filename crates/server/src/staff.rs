@@ -46,7 +46,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(set_outcome))
         .routes(routes!(close_seating))
         .routes(routes!(find_guests))
-        .routes(routes!(guest, change_guest))
+        .routes(routes!(guest, change_guest, erase_guest))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -620,4 +620,19 @@ async fn change_guest(
     let tz = time_zone(&state, &actor).await?;
     let r = update_guest(&state.db, &actor, p.guest, update).await?;
     Ok(Json(record_view(r, &tz)))
+}
+
+/// Deletes a Guest at their request (GDPR): their name, contact details,
+/// notes and their Bookings' private links go; the Bookings stay, without
+/// them. A Sensitive Action, refused while they have Bookings to come.
+#[utoipa::path(delete, path = "/api/restaurants/{restaurant}/guests/{guest}", tag = "staff",
+    params(("restaurant" = String, Path), ("guest" = String, Path)),
+    responses((status = 204), (status = 403, body = ErrorBody), (status = 422, body = ErrorBody)))]
+async fn erase_guest(
+    State(state): State<AppState>,
+    InRestaurant(actor): InRestaurant,
+    Path(p): Path<GuestPath>,
+) -> Result<StatusCode, ApiError> {
+    tablr_bookings::privacy::erase_guest(&state.db, &actor, p.guest, Timestamp::now()).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

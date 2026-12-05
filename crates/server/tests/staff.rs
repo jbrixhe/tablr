@@ -461,6 +461,13 @@ async fn the_tablet_finds_a_guest_and_keeps_a_note(pool: PgPool) {
         (status, refused["error"].clone()),
         (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid"))
     );
+
+    // Deleting a Guest is a Manager's Sensitive Action, never the tablet's.
+    let (status, refused) = t.call("DELETE", &format!("/guests/{id}"), None).await;
+    assert_eq!(
+        (status, refused["error"].clone()),
+        (StatusCode::FORBIDDEN, json!("forbidden"))
+    );
 }
 
 #[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
