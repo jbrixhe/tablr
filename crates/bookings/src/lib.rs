@@ -1,1 +1,397 @@
-//! The Booking lifecycle (Unverified, Pending, Confirmed, Arrived, No-show, cancelled) and the Hold Periods that keep a Table from being booked twice (ADR 0001).
+//! Bookings: creating them, holding their Tables, and later their lifecycle.
+//!
+//! A Booking holds each of its Tables for the whole Seating (ADR 0001). The
+//! database refuses two active holds on one Table at the same time, and
+//! Bookings for one Restaurant and day are made one at a time, so the last
+//! free Table goes to exactly one of several simultaneous requests.
+
+use jiff::{
+    SignedDuration, Timestamp,
+    civil::{Date, Time},
+    tz::TimeZone,
+};
+use serde::Serialize;
+use tablr_availability::{Channel, Hold, Offer, Refusal, Request, availability};
+use tablr_guests::{Details, GuestError, GuestId, find_or_create};
+use tablr_platform::{
+    actor::{Actor, Who},
+    db::{Db, Tx},
+    id,
+};
+use tablr_restaurants::{
+    SetupError,
+    layout::{AreaId, CombinationId, TableId, load_layout, load_restaurant},
+    rules,
+    schedule::{SeatingOn, load_seatings_on},
+};
+
+id!(
+    /// A Booking.
+    BookingId
+);
+
+/// How long an AI Assistant's Booking holds its Tables before the Guest
+/// confirms it by email.
+const UNVERIFIED_FOR: SignedDuration = SignedDuration::from_mins(15);
+/// A Pending Booking is declined automatically after this long…
+const PENDING_FOR: SignedDuration = SignedDuration::from_hours(24);
+/// …or this long before its Seating starts, whichever comes first…
+const PENDING_UNTIL_BEFORE_SEATING: SignedDuration = SignedDuration::from_hours(2);
+/// …but Staff always get at least this long to answer.
+const PENDING_AT_LEAST: SignedDuration = SignedDuration::from_mins(30);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Unverified,
+    Pending,
+    Confirmed,
+    Cancelled,
+    Declined,
+}
+
+impl Status {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Unverified => "unverified",
+            Self::Pending => "pending",
+            Self::Confirmed => "confirmed",
+            Self::Cancelled => "cancelled",
+            Self::Declined => "declined",
+        }
+    }
+}
+
+/// Where a Guest booked from, when they booked themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The Booking Widget or a Booking Link.
+    Widget,
+    /// An AI Assistant through the public API: Unverified until the Guest
+    /// confirms by email.
+    AiAssistant,
+}
+
+/// A request for a Booking.
+#[derive(Debug, Clone)]
+pub struct NewBooking {
+    /// The day of the Seating (a Seating belongs to the day it starts).
+    pub date: Date,
+    /// Wall-clock arrival time; before 06:00 means the next morning, in a
+    /// Seating that runs past midnight.
+    pub arrival: Time,
+    pub party_size: i32,
+    pub requested_area: Option<AreaId>,
+    /// Required online: name, email and phone (Q78). Staff need only a name,
+    /// or nothing for a walk-in.
+    pub guest: Option<Details>,
+    /// Defaults to the Restaurant's first language.
+    pub language: Option<String>,
+    pub note: Option<String>,
+    /// Ignored for Staff.
+    pub source: Source,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Booking {
+    pub id: BookingId,
+    pub status: Status,
+    pub guest: Option<GuestId>,
+    pub seating: SeatingOn,
+    pub arrival_at: Timestamp,
+    pub party_size: i32,
+    /// Empty for a party too large for any Table, until Staff give it some.
+    pub tables: Vec<TableId>,
+    pub combination: Option<CombinationId>,
+    /// Unverified: when it lapses; Pending: when it is declined automatically.
+    pub expires_at: Option<Timestamp>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BookingError {
+    #[error("not allowed")]
+    Forbidden,
+    #[error("{0}")]
+    Invalid(String),
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    #[error("no Seating takes arrivals at that time")]
+    NoSuchArrival,
+    #[error("no fitting Table is free in that Seating")]
+    Full,
+    #[error("this Guest already has a Booking in that Seating")]
+    AlreadyBooked,
+    #[error(transparent)]
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for BookingError {
+    fn from(e: sqlx::Error) -> Self {
+        match e.as_database_error().and_then(|d| d.constraint()) {
+            Some("bookings_one_per_seating") => Self::AlreadyBooked,
+            Some("booking_holds_table_id_hold_period_excl") => Self::Full,
+            _ => Self::Database(e),
+        }
+    }
+}
+
+impl From<SetupError> for BookingError {
+    fn from(e: SetupError) -> Self {
+        match e {
+            SetupError::Database(e) => e.into(),
+            other => Self::Invalid(other.to_string()),
+        }
+    }
+}
+
+impl From<GuestError> for BookingError {
+    fn from(e: GuestError) -> Self {
+        match e {
+            GuestError::Invalid(msg) => Self::Invalid(msg),
+            GuestError::Database(e) => e.into(),
+        }
+    }
+}
+
+/// Makes a Booking: Guests through the Booking Widget or an AI Assistant
+/// (a public Actor), or Staff.
+///
+/// The Booking gets the Tables the availability engine assigns and holds them
+/// for the whole Seating. Guests are held to the online rules: a Booking from
+/// the Approval Threshold is Pending, one from an AI Assistant Unverified, and
+/// a party larger than any Table is Pending without Tables (Q71). Staff
+/// Bookings are Confirmed, with Tables if one fits.
+pub async fn create_booking(
+    db: &Db,
+    actor: &Actor,
+    new: NewBooking,
+    now: Timestamp,
+) -> Result<Booking, BookingError> {
+    let channel = match actor.who {
+        Who::Public => Channel::Guest,
+        Who::Member { .. } | Who::PairedDevice(_) => Channel::Staff,
+    };
+    let mut tx = db.begin(actor).await?;
+
+    // Bookings of one Restaurant and day are made one at a time, so the
+    // availability below is still true when the holds are written. The
+    // exclusion constraint on holds stays the last line of defence.
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended(
+            'bookings:' || current_restaurant_id()::text || ':' || $1, 0))",
+    )
+    .bind(new.date.to_string())
+    .execute(&mut *tx)
+    .await?;
+
+    let restaurant = load_restaurant(&mut tx).await?;
+    let tz = TimeZone::get(&restaurant.time_zone)
+        .map_err(|_| BookingError::Invalid("the Restaurant's time zone is unknown".into()))?;
+    let language = match new.language {
+        Some(l) if restaurant.languages.contains(&l) => l,
+        Some(l) => return Err(BookingError::Invalid(format!("{l:?} is not offered"))),
+        None => restaurant.languages[0].clone(),
+    };
+    let rules = rules::load(&mut tx).await?;
+    let layout = load_layout(&mut tx).await?;
+    let seatings = load_seatings_on(&mut tx, new.date).await?;
+    let holds = active_holds(&mut tx, &seatings).await?;
+
+    let request = Request {
+        party_size: new.party_size,
+        area: new.requested_area,
+        channel,
+        now: now.to_zoned_datetime(tz.clone()),
+    };
+    let options = availability(&layout, &rules, &seatings, &holds, &request)?;
+
+    // The arrival, as an instant: a time before 06:00 is the next morning.
+    let day = if new.arrival.hour() < 6 {
+        new.date
+            .tomorrow()
+            .map_err(|_| BookingError::NoSuchArrival)?
+    } else {
+        new.date
+    };
+    let arrival_at = tz
+        .to_ambiguous_timestamp(day.to_datetime(new.arrival))
+        .compatible()
+        .map_err(|_| BookingError::NoSuchArrival)?;
+    let chosen = options
+        .into_iter()
+        .find(|o| match channel {
+            Channel::Guest => o.arrival_times.contains(&arrival_at),
+            // Staff may enter any time in the Seating, e.g. a walk-in at 19:07.
+            Channel::Staff => o.seating.starts <= arrival_at && arrival_at < o.seating.ends,
+        })
+        .ok_or(BookingError::NoSuchArrival)?;
+
+    let guest = match (channel, &new.guest) {
+        (Channel::Guest, None) => {
+            return Err(BookingError::Invalid(
+                "a name, email and phone number are required".into(),
+            ));
+        }
+        (_, None) => None,
+        (_, Some(details)) => {
+            let country = restaurant_country(&mut tx).await?;
+            let contact = details.contact(&country)?;
+            if channel == Channel::Guest && (contact.email.is_none() || contact.phone.is_none()) {
+                return Err(BookingError::Invalid(
+                    "a name, email and phone number are required".into(),
+                ));
+            }
+            Some(find_or_create(&mut tx, &contact, &language).await?)
+        }
+    };
+
+    let seating = chosen.seating;
+    let (status, assignment) = match (chosen.offer, channel) {
+        (Offer::Full, _) => return Err(BookingError::Full),
+        (Offer::OnRequest, Channel::Guest) => (Status::Pending, None),
+        (Offer::OnRequest, Channel::Staff) => (Status::Confirmed, None),
+        (Offer::Tables { assignment, .. }, Channel::Staff) => (Status::Confirmed, Some(assignment)),
+        (Offer::Tables { assignment, .. }, Channel::Guest) if new.source == Source::AiAssistant => {
+            (Status::Unverified, Some(assignment))
+        }
+        (
+            Offer::Tables {
+                assignment,
+                needs_approval,
+            },
+            Channel::Guest,
+        ) => {
+            let status = if needs_approval {
+                Status::Pending
+            } else {
+                Status::Confirmed
+            };
+            (status, Some(assignment))
+        }
+    };
+    let expires_at = match status {
+        Status::Unverified => Some(now + UNVERIFIED_FOR),
+        Status::Pending => {
+            let deadline = (now + PENDING_FOR).min(seating.starts - PENDING_UNTIL_BEFORE_SEATING);
+            Some(deadline.max(now + PENDING_AT_LEAST))
+        }
+        _ => None,
+    };
+    let channel_name = match (channel, new.source) {
+        (Channel::Staff, _) => "staff",
+        (Channel::Guest, Source::Widget) => "online",
+        (Channel::Guest, Source::AiAssistant) => "ai_assistant",
+    };
+    let note = new
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned);
+    if note.as_ref().is_some_and(|n| n.chars().count() > 1000) {
+        return Err(BookingError::Invalid(
+            "the note is longer than 1000 characters".into(),
+        ));
+    }
+
+    let id = BookingId::new();
+    sqlx::query(
+        "INSERT INTO bookings (id, restaurant_id, guest_id, seating_date, seating_starts,
+            seating_ends, arrival_at, party_size, requested_area_id, combination_id,
+            status, channel, language, note, expires_at)
+         VALUES ($1, current_restaurant_id(), $2, $3::date, $4::timestamptz,
+            $5::timestamptz, $6::timestamptz, $7, $8, $9, $10, $11, $12, $13,
+            $14::timestamptz)",
+    )
+    .bind(id)
+    .bind(guest)
+    .bind(seating.date.to_string())
+    .bind(seating.starts.to_string())
+    .bind(seating.ends.to_string())
+    .bind(arrival_at.to_string())
+    .bind(new.party_size)
+    .bind(new.requested_area)
+    .bind(assignment.as_ref().and_then(|a| a.combination))
+    .bind(status.as_str())
+    .bind(channel_name)
+    .bind(&language)
+    .bind(&note)
+    .bind(expires_at.map(|t| t.to_string()))
+    .execute(&mut *tx)
+    .await?;
+
+    let tables = assignment
+        .as_ref()
+        .map(|a| a.tables.clone())
+        .unwrap_or_default();
+    for table in &tables {
+        sqlx::query(
+            "INSERT INTO booking_holds (restaurant_id, booking_id, table_id, hold_period)
+             VALUES (current_restaurant_id(), $1, $2,
+                     tstzrange($3::timestamptz, $4::timestamptz, '[)'))",
+        )
+        .bind(id)
+        .bind(table)
+        .bind(seating.starts.to_string())
+        .bind(seating.ends.to_string())
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    Ok(Booking {
+        id,
+        status,
+        guest,
+        seating,
+        arrival_at,
+        party_size: new.party_size,
+        tables,
+        combination: assignment.and_then(|a| a.combination),
+        expires_at,
+    })
+}
+
+/// The active holds overlapping the given Seatings.
+async fn active_holds(tx: &mut Tx, seatings: &[SeatingOn]) -> Result<Vec<Hold>, BookingError> {
+    let (Some(from), Some(until)) = (
+        seatings.iter().map(|s| s.starts).min(),
+        seatings.iter().map(|s| s.ends).max(),
+    ) else {
+        return Ok(vec![]);
+    };
+    let rows = sqlx::query_as::<_, (TableId, i64, i64)>(
+        "SELECT table_id,
+                (extract(epoch FROM lower(hold_period)) * 1000000)::int8,
+                (extract(epoch FROM upper(hold_period)) * 1000000)::int8
+         FROM booking_holds
+         WHERE active AND hold_period && tstzrange($1::timestamptz, $2::timestamptz, '[)')",
+    )
+    .bind(from.to_string())
+    .bind(until.to_string())
+    .fetch_all(&mut **tx)
+    .await?;
+    rows.into_iter()
+        .map(|(table, starts, ends)| {
+            let at = |us| {
+                Timestamp::from_microsecond(us)
+                    .map_err(|_| BookingError::Invalid("a hold outside jiff's range".into()))
+            };
+            Ok(Hold {
+                table,
+                starts: at(starts)?,
+                ends: at(ends)?,
+            })
+        })
+        .collect()
+}
+
+/// The Restaurant's country from its Profile, for reading phone numbers;
+/// Belgium until one is set.
+async fn restaurant_country(tx: &mut Tx) -> Result<String, BookingError> {
+    let country: Option<String> =
+        sqlx::query_scalar("SELECT country FROM restaurant_profiles WHERE country IS NOT NULL")
+            .fetch_optional(&mut **tx)
+            .await?;
+    Ok(country.unwrap_or_else(|| "BE".into()))
+}

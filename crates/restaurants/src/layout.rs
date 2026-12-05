@@ -282,11 +282,17 @@ pub async fn add_combination(
 /// The Restaurant's Areas, Tables and Table Combinations.
 pub async fn layout(db: &Db, actor: &Actor) -> Result<Layout, SetupError> {
     let mut tx = db.begin(actor).await?;
+    let layout = load_layout(&mut tx).await?;
+    tx.commit().await?;
+    Ok(layout)
+}
 
+/// The layout, within a transaction already isolated to the Restaurant.
+pub async fn load_layout(tx: &mut Tx) -> Result<Layout, SetupError> {
     let areas = sqlx::query_as::<_, (AreaId, Json<Translated>)>(
         "SELECT id, name FROM areas ORDER BY position, id",
     )
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?
     .into_iter()
     .map(|(id, Json(name))| Area { id, name })
@@ -295,7 +301,7 @@ pub async fn layout(db: &Db, actor: &Actor) -> Result<Layout, SetupError> {
     let tables = sqlx::query_as::<_, (TableId, AreaId, String, i32, i32)>(
         "SELECT id, area_id, name, min_party_size, max_party_size FROM tables ORDER BY name",
     )
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?
     .into_iter()
     .map(|(id, area, name, min, max)| Table {
@@ -315,7 +321,7 @@ pub async fn layout(db: &Db, actor: &Actor) -> Result<Layout, SetupError> {
          GROUP BY c.id
          ORDER BY c.name",
         )
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?
         .into_iter()
         .map(|(id, area, name, min, max, tables)| TableCombination {
@@ -327,7 +333,6 @@ pub async fn layout(db: &Db, actor: &Actor) -> Result<Layout, SetupError> {
         })
         .collect();
 
-    tx.commit().await?;
     Ok(Layout {
         areas,
         tables,
@@ -370,7 +375,8 @@ fn validate_languages(languages: &[String]) -> Result<(), SetupError> {
     Ok(())
 }
 
-async fn load_restaurant(tx: &mut Tx) -> Result<Restaurant, SetupError> {
+/// The Restaurant, within a transaction already isolated to it.
+pub async fn load_restaurant(tx: &mut Tx) -> Result<Restaurant, SetupError> {
     sqlx::query_as::<_, (RestaurantId, String, String, Vec<String>)>(
         "SELECT id, name, time_zone, languages FROM restaurants",
     )

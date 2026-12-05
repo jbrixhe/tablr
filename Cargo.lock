@@ -1785,6 +1785,18 @@ dependencies = [
 [[package]]
 name = "tablr-bookings"
 version = "0.1.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "sqlx",
+ "tablr-availability",
+ "tablr-guests",
+ "tablr-platform",
+ "tablr-restaurants",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
 
 [[package]]
 name = "tablr-directory"
@@ -1793,6 +1805,13 @@ version = "0.1.0"
 [[package]]
 name = "tablr-guests"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "sqlx",
+ "tablr-platform",
+ "thiserror",
+ "uuid",
+]
 
 [[package]]
 name = "tablr-identity"

@@ -24,6 +24,8 @@ sqlx = { version = "0.8", default-features = false, features = [
   "runtime-tokio",
   "uuid",
 ] }
+tablr-availability = { path = "crates/availability" }
+tablr-guests = { path = "crates/guests" }
 tablr-platform = { path = "crates/platform" }
 tablr-restaurants = { path = "crates/restaurants" }
 jiff = { version = "1", features = ["serde", "tzdb-bundle-always"] }

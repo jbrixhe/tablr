@@ -327,8 +327,16 @@ pub async fn remove_exception(db: &Db, actor: &Actor, id: ExceptionId) -> Result
 /// The Seatings the Restaurant offers on `date`.
 pub async fn seatings_on(db: &Db, actor: &Actor, date: Date) -> Result<Vec<SeatingOn>, SetupError> {
     let mut tx = db.begin(actor).await?;
+    let seatings = load_seatings_on(&mut tx, date).await?;
+    tx.commit().await?;
+    Ok(seatings)
+}
+
+/// The Seatings on `date`, within a transaction already isolated to the
+/// Restaurant.
+pub async fn load_seatings_on(tx: &mut Tx, date: Date) -> Result<Vec<SeatingOn>, SetupError> {
     let time_zone: String = sqlx::query_scalar("SELECT time_zone FROM restaurants")
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?
         .ok_or(SetupError::NotFound("Restaurant"))?;
     let tz = TimeZone::get(&time_zone)
@@ -338,7 +346,7 @@ pub async fn seatings_on(db: &Db, actor: &Actor, date: Date) -> Result<Vec<Seati
         "SELECT id FROM schedule_exceptions WHERE $1::date BETWEEN first_day AND last_day",
     )
     .bind(date.to_string())
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?;
     let seatings = match exception {
         Some(id) => {
@@ -347,7 +355,7 @@ pub async fn seatings_on(db: &Db, actor: &Actor, date: Date) -> Result<Vec<Seati
                  WHERE exception_id = $1",
             )
             .bind(id)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut **tx)
             .await?;
             let plan = rows
                 .into_iter()
@@ -355,9 +363,8 @@ pub async fn seatings_on(db: &Db, actor: &Actor, date: Date) -> Result<Vec<Seati
                 .collect::<Result<Vec<_>, _>>()?;
             resolve(date, &tz, &[], Some(&plan))
         }
-        None => resolve(date, &tz, &load_weekly(&mut tx).await?, None),
+        None => resolve(date, &tz, &load_weekly(tx).await?, None),
     };
-    tx.commit().await?;
     Ok(seatings)
 }
 
