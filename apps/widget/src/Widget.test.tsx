@@ -229,6 +229,32 @@ describe("the Manage Link", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("lets the Guest confirm an AI Assistant's Booking", async () => {
+    answers["GET /my-booking"] = () =>
+      json(200, { ...booking, status: "unverified" });
+    answers["POST /my-booking/verify"] = () => json(200, booking);
+    const user = userEvent.setup();
+    render(
+      <BookingWidget
+        server={SERVER}
+        restaurant={R}
+        lang="fr"
+        manage="tok-123"
+      />,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Confirmer ma réservation" }),
+    );
+    expect(await screen.findByText("Merci !")).toBeInTheDocument();
+    expect(screen.getByText("Confirmée")).toBeInTheDocument();
+    expect(calls.find((c) => c.path === "/my-booking/verify")!.auth).toBe(
+      "Bearer tok-123",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Confirmer ma réservation" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("changes the time and Party Size", async () => {
     const user = userEvent.setup();
     render(

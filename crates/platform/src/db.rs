@@ -72,7 +72,9 @@ impl Db {
         match why {
             // Every request with a session goes through here: not worth an
             // info line each time.
-            Privileged::Login => tracing::debug!(?why, "privileged database transaction"),
+            Privileged::Login | Privileged::Outbox => {
+                tracing::debug!(?why, "privileged database transaction")
+            }
             _ => tracing::info!(?why, "privileged database transaction"),
         }
         self.pool.begin().await

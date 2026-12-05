@@ -29,6 +29,7 @@ use tablr_restaurants::{
 };
 
 pub mod changes;
+pub mod events;
 pub mod lifecycle;
 pub mod manage;
 
@@ -60,7 +61,7 @@ pub enum Status {
 }
 
 impl Status {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Unverified => "unverified",
             Self::Pending => "pending",
@@ -71,7 +72,7 @@ impl Status {
         }
     }
 
-    fn parse(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "unverified" => Self::Unverified,
             "pending" => Self::Pending,
@@ -99,14 +100,14 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Arrived => "arrived",
             Self::NoShow => "no_show",
         }
     }
 
-    fn parse(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
             "arrived" => Some(Self::Arrived),
             "no_show" => Some(Self::NoShow),
@@ -336,13 +337,13 @@ async fn create(
     )
     .await?;
 
-    let guest = match (channel, &new.guest) {
+    let (guest, contact) = match (channel, &new.guest) {
         (Channel::Guest, None) => {
             return Err(BookingError::Invalid(
                 "a name, email and phone number are required".into(),
             ));
         }
-        (_, None) => None,
+        (_, None) => (None, None),
         (_, Some(details)) => {
             let country = restaurant_country(&mut tx).await?;
             let contact = details.contact(&country)?;
@@ -351,7 +352,8 @@ async fn create(
                     "a name, email and phone number are required".into(),
                 ));
             }
-            Some(find_or_create(&mut tx, &contact, &language).await?)
+            let guest = find_or_create(&mut tx, &contact, &language).await?;
+            (Some(guest), Some(contact))
         }
     };
 
@@ -406,13 +408,17 @@ async fn create(
     .bind(sqlx::types::Json(&seating.name))
     .execute(&mut *tx)
     .await?;
-    let manage = (channel == Channel::Guest).then(manage::ManageToken::new);
-    if let Some(token) = &manage {
+    // A Guest who books themselves, or whom Staff book with an email address,
+    // gets a Manage Link (D40).
+    let email = contact.as_ref().and_then(|c| c.email.as_deref());
+    let manage = (channel == Channel::Guest || email.is_some()).then(manage::ManageToken::new);
+    if let (Some(token), Some(contact)) = (&manage, &contact) {
         sqlx::query("UPDATE bookings SET manage_token_hash = $2 WHERE id = $1")
             .bind(id)
             .bind(token.hash())
             .execute(&mut *tx)
             .await?;
+        events::keep_link(&mut tx, id, token, &contact.name, email).await?;
     }
 
     let tables = assignment
@@ -421,6 +427,7 @@ async fn create(
         .unwrap_or_default();
     hold(&mut tx, id, &tables, &seating).await?;
     lifecycle::by_agency(&mut tx, actor, "booking.created", id).await?;
+    events::record(&mut tx, events::Event::Created, events::By::of(actor), id).await?;
     tx.commit().await?;
 
     let booking = Booking {

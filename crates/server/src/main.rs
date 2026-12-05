@@ -115,6 +115,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(end_overdue_bookings(db.clone()));
     tokio::spawn(purge_expired_sessions(db.clone()));
     tokio::spawn(rebuild_websites(db.clone()));
+    match &config.mail {
+        Some(mail) => {
+            let smtp = tablr_notifications::mailer::Smtp::new(&mail.smtp_url, &mail.from)?;
+            let settings = tablr_notifications::outbox::Settings {
+                public_url: config.public_url.clone(),
+            };
+            tokio::spawn(send_emails(db.clone(), settings, smtp));
+        }
+        None => tracing::warn!("TABLR_SMTP_URL is not set: emails wait until it is"),
+    }
 
     let auth = match &config.oidc {
         Some(oidc) => Some(Auth {
@@ -169,8 +179,35 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Every minute, ends Unverified Bookings the Guest did not confirm and
-/// Pending Bookings Staff did not answer, freeing their Tables.
+/// Every few seconds, turns Booking events into emails and sends them.
+async fn send_emails(
+    db: Db,
+    settings: tablr_notifications::outbox::Settings,
+    smtp: tablr_notifications::mailer::Smtp,
+) {
+    use tablr_notifications::outbox::{prepare_due, send_due};
+    let mut every = tokio::time::interval(Duration::from_secs(5));
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        if let Err(error) = prepare_due(&db, &settings, jiff::Timestamp::now()).await {
+            tracing::error!(%error, "could not prepare emails");
+        }
+        match send_due(&db, &smtp, jiff::Timestamp::now()).await {
+            Ok(round) if round.sent + round.failed + round.given_up > 0 => {
+                tracing::info!(
+                    sent = round.sent,
+                    failed = round.failed,
+                    given_up = round.given_up,
+                    "sent emails"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => tracing::error!(%error, "could not send emails"),
+        }
+    }
+}
+
 /// Every minute, calls the deploy hooks of Restaurant websites whose content
 /// changed and has settled.
 async fn rebuild_websites(db: Db) {
@@ -197,6 +234,8 @@ async fn rebuild_websites(db: Db) {
     }
 }
 
+/// Every minute, ends Unverified Bookings the Guest did not confirm and
+/// Pending Bookings Staff did not answer, freeing their Tables.
 async fn end_overdue_bookings(db: Db) {
     let job = Privileged::Job {
         name: "end overdue bookings",

@@ -61,5 +61,17 @@ reqwest = { version = "0.12", default-features = false, features = [
   "rustls-tls",
 ] }
 sha2 = "0.10"
+# SMTP: Mailcrab locally, Brevo's relay in production. rustls with ring, as reqwest.
+lettre = { version = "0.11", default-features = false, features = [
+  "builder",
+  "hostname",
+  "pool",
+  "ring",
+  "smtp-transport",
+  "tokio1",
+  "tokio1-rustls",
+  "webpki-roots",
+] }
+tablr-notifications = { path = "crates/notifications" }
 getrandom = "0.3"
 base64 = "0.22"

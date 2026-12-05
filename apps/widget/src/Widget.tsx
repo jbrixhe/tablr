@@ -546,6 +546,18 @@ function ManageBooking({
         </p>
       )}
 
+      {booking.status === "unverified" && mode === "view" && (
+        <div className="mt-4">
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={() => run(() => api.verify(token), t.verified)}
+          >
+            {t.verify}
+          </Button>
+        </div>
+      )}
+
       {active && mode === "view" && (
         <div className="mt-4 flex flex-wrap gap-2">
           <Button

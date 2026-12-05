@@ -16,6 +16,7 @@ tablr-availability.workspace = true
 tablr-bookings.workspace = true
 tablr-guests.workspace = true
 tablr-identity.workspace = true
+tablr-notifications.workspace = true
 tablr-platform.workspace = true
 tablr-restaurants.workspace = true
 thiserror.workspace = true
