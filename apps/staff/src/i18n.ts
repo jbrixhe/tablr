@@ -66,7 +66,27 @@ const fr = {
   cancelSeatingConfirm: (seating: string, n: number) =>
     `Annuler ${n > 1 ? `les ${n} réservations` : "la réservation"} de ${seating} ?`,
   cancelSeatingGuests:
-    "Les clients en sont informés par email. Le service reste ouvert aux réservations tant qu'un·e gérant·e ne le ferme pas.",
+    "Les clients en sont informés par email. Le service reste ouvert aux réservations tant que vous ne le fermez pas.",
+  closeSeating: "Fermer le service",
+  closeSeatingConfirm: (seating: string, date: string) =>
+    `Fermer ${seating} le ${date} ?`,
+  closeSeatingHint:
+    "Plus personne ne pourra réserver à ce service ce jour-là. Les autres services restent ouverts.",
+  closeToo: "Fermer aussi le service ?",
+  closures: "Fermetures",
+  closuresTitle: "Fermetures à venir",
+  noClosures: "Aucune fermeture prévue.",
+  closedDays: (first: string, last: string) =>
+    first === last ? first : `Du ${first} au ${last}`,
+  closedAllDay: "Fermé",
+  onlySeatings: (names: string) => `Seulement : ${names}`,
+  reopen: "Rouvrir",
+  addClosure: "Ajouter une fermeture",
+  firstDay: "Premier jour",
+  lastDay: "Dernier jour",
+  closureNote: "Motif",
+  bookingsInTheWay:
+    "Des réservations restent sur ces jours : annulez-les d'abord.",
   close: "Fermer",
   newBooking: "Réservation",
   walkInButton: "Client sans réservation",
@@ -108,6 +128,7 @@ const fr = {
     no_such_arrival: "Aucun service n'accueille d'arrivée à cette heure.",
     not_now: "Ce n'est plus possible pour cette réservation.",
     too_late: "Il est trop tard pour la modifier.",
+    affects_bookings: "Des réservations restent : annulez-les d'abord.",
   } as Record<string, string>,
   channel: {
     online: "En ligne",
@@ -176,7 +197,24 @@ const en: Words = {
   cancelSeatingConfirm: (seating, n) =>
     `Cancel ${n === 1 ? "the booking" : `all ${n} bookings`} of ${seating}?`,
   cancelSeatingGuests:
-    "Their Guests are told by email. The Seating stays open for booking until a Manager closes it.",
+    "Their Guests are told by email. The Seating stays open for booking until you close it.",
+  closeSeating: "Close the Seating",
+  closeSeatingConfirm: (seating, date) => `Close ${seating} on ${date}?`,
+  closeSeatingHint:
+    "No one can book that Seating on that day any more. The day's other Seatings stay open.",
+  closeToo: "Close the Seating too?",
+  closures: "Closures",
+  closuresTitle: "Closures to come",
+  noClosures: "No closures planned.",
+  closedDays: (first, last) => (first === last ? first : `${first} to ${last}`),
+  closedAllDay: "Closed",
+  onlySeatings: (names) => `Only: ${names}`,
+  reopen: "Reopen",
+  addClosure: "Add a closure",
+  firstDay: "First day",
+  lastDay: "Last day",
+  closureNote: "Reason",
+  bookingsInTheWay: "Bookings remain on those days: cancel them first.",
   close: "Close",
   newBooking: "Booking",
   walkInButton: "Walk-in",
@@ -217,6 +255,7 @@ const en: Words = {
     no_such_arrival: "No Seating takes arrivals at that time.",
     not_now: "Not possible for this booking any more.",
     too_late: "Too late to change it.",
+    affects_bookings: "Bookings remain: cancel them first.",
   },
   channel: {
     online: "Online",

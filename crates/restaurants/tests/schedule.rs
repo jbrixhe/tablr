@@ -12,7 +12,10 @@ use tablr_platform::{
 use tablr_restaurants::{
     SetupError,
     layout::{NewRestaurant, create_restaurant},
-    schedule::{Seating, add_exception, remove_exception, seatings_on, set_weekly_seatings},
+    schedule::{
+        Seating, add_exception, close_seating, exceptions_from, remove_exception, seatings_on,
+        set_weekly_seatings,
+    },
     text::Translated,
 };
 
@@ -305,4 +308,68 @@ async fn one_restaurants_schedule_never_reaches_another(pool: PgPool) {
     .await
     .unwrap();
     assert!(unisolated_tables(&db).await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn staff_close_one_seating_of_a_day(pool: PgPool) {
+    let db = Db::from_pool(pool);
+    let (manager, staff) = restaurant(&db).await;
+    pilot_week(&db, &manager).await;
+    let friday = date(2027, 1, 15);
+    let dinner = time(19, 0, 0, 0);
+
+    close_seating(&db, &staff, friday, dinner, Some("Privatisation"))
+        .await
+        .unwrap();
+    assert_eq!(names_on(&db, &staff, friday).await, ["Déjeuner"]);
+    assert_eq!(
+        names_on(&db, &staff, date(2027, 1, 22)).await,
+        ["Déjeuner", "Dîner"],
+        "only that Friday"
+    );
+    // Then lunch too: the same one-day Exception, now closed all day.
+    close_seating(&db, &staff, friday, time(12, 0, 0, 0), None)
+        .await
+        .unwrap();
+    assert!(names_on(&db, &staff, friday).await.is_empty());
+    let listed = exceptions_from(&db, &staff, date(2027, 1, 1))
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].first, listed[0].last), (friday, friday));
+    assert!(listed[0].seatings.is_empty());
+    assert_eq!(
+        listed[0].note.as_deref(),
+        Some("Privatisation"),
+        "the note stays"
+    );
+
+    // No Seating at that time; a day inside a longer Exception.
+    assert!(matches!(
+        close_seating(&db, &staff, date(2027, 1, 22), time(18, 0, 0, 0), None).await,
+        Err(SetupError::NotFound(_))
+    ));
+    add_exception(
+        &db,
+        &staff,
+        date(2027, 8, 1),
+        date(2027, 8, 21),
+        vec![lunch()],
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        close_seating(&db, &staff, date(2027, 8, 6), time(12, 0, 0, 0), None).await,
+        Err(SetupError::Invalid(m)) if m.contains("2027-08-01 to 2027-08-21")
+    ));
+    // Listed from a date: the past ones drop off.
+    let upcoming = exceptions_from(&db, &staff, date(2027, 2, 1))
+        .await
+        .unwrap();
+    assert_eq!(
+        upcoming.iter().map(|e| e.first).collect::<Vec<_>>(),
+        [date(2027, 8, 1)]
+    );
+    assert_eq!(upcoming[0].seatings.len(), 1);
 }

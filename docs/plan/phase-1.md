@@ -163,6 +163,8 @@ For service on a tablet (6d): cancelling a whole Seating, a count of the Booking
 
 Guest records (6e): Staff find a Guest by name, email or phone number; a Guest's record shows their Visits, No-shows, their own cancellations and every Booking, with Staff's note about them, which Staff may correct; each Booking in the day view shows its Guest's note and track record.
 
+Closures (6f): Staff close a Seating from the day view once its Bookings are cancelled, close a run of days ahead (holidays), see the closures to come and reopen them, from a phone or the tablet.
+
 **Demo:** a full evening of service simulated on a tablet: `tablr-server evening [date]` fills the demo Restaurant's dinner (online, by phone, an AI Assistant, a party of 10 to accept, notes), then the tablet runs it.
 
 ### M7: AI Assistants and Directory
@@ -290,3 +292,4 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D51 (M6, who is coming):** each Booking keeps the name, phone and email given for it, and Staff see those, not the matched Guest record's: a phone number shared with a Guest Tablr knows under another name showed that other name. Merging or telling apart such Guests waits for Guest records.
 - **D52 (M6, during service):** "New" marks Bookings that appear while the day is shown, except in the read that follows a change made on that tablet, until opened. Cancelling a Seating does not close it to new Bookings; closing stays a Manager setting.
 - **D53 (M6, Guest records):** Staff and Paired Devices see and correct Guest records and notes (not a Sensitive Action; exporting and deleting Guests are, in M8); the Audit Log records which fields changed, not their values. A Guest's cancellations count only those they made themselves. The English Staff app says "people" for the sum of Party Sizes (the glossary avoids "covers"); the French keeps the trade's "couverts".
+- **D54 (M6, closures):** Closing a Seating or days is open to Staff and Paired Devices, as Schedule Exceptions already were (M1): it is how a service is called off on the night. Closing a single Seating writes a one-day Exception keeping the day's other Seatings; a day inside a longer Exception is changed there instead. Closing waits until the Bookings are cancelled (cancelling tells the Guests); it never cancels them itself.

@@ -53,6 +53,7 @@ pub fn app(state: AppState) -> Router {
         .merge(crate::auth::routes())
         .merge(crate::people::routes())
         .merge(crate::staff::routes())
+        .merge(crate::setup::routes())
         .merge(crate::public::routes())
         .merge(crate::site::api_routes())
         .with_state(state)

@@ -239,6 +239,50 @@ export function cancelSeating(
   });
 }
 
+/** A Schedule Exception still to come: closed, or other Seatings. */
+export type Closure = {
+  id: string;
+  first: string;
+  last: string;
+  /** The Seatings still offered on those days; empty when closed. */
+  seatings: { name: Record<string, string>; starts: string }[];
+  note: string | null;
+};
+
+export function closures(restaurant: string): Promise<Closure[]> {
+  return call("GET", `/api/restaurants/${restaurant}/closures`);
+}
+
+export function addClosure(
+  restaurant: string,
+  first: string,
+  last: string,
+  note: string | null,
+): Promise<{ id: string }> {
+  return call("POST", `/api/restaurants/${restaurant}/closures`, {
+    first,
+    last,
+    note,
+  });
+}
+
+export function reopen(restaurant: string, id: string): Promise<void> {
+  return call("DELETE", `/api/restaurants/${restaurant}/closures/${id}`);
+}
+
+export function closeSeating(
+  restaurant: string,
+  date: string,
+  starts: string,
+  note: string | null,
+): Promise<{ id: string }> {
+  return call("POST", `/api/restaurants/${restaurant}/seatings/close`, {
+    date,
+    starts,
+    note,
+  });
+}
+
 export type Guest = {
   id: string;
   name: string;

@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Day, GuestRecord, Me, StaffBooking } from "./api";
+import type { Closure, Day, GuestRecord, Me, StaffBooking } from "./api";
 import { App } from "./App";
 import { addDays, nowTime, today } from "./i18n";
 
@@ -65,6 +65,7 @@ let calls: string[];
 let sent: { method: string; url: string; body: unknown }[];
 let refuse: string | null;
 let records: Record<string, GuestRecord>;
+let closed: Closure[];
 
 function reply(status: number, body?: unknown) {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -87,6 +88,7 @@ beforeEach(() => {
   sent = [];
   refuse = null;
   records = {};
+  closed = [];
   days = {};
   vi.stubGlobal(
     "fetch",
@@ -108,6 +110,21 @@ beforeEach(() => {
           : reply(401, { error: "unauthorized" });
       const day = url.match(/^\/api\/restaurants\/([^/]+)\/day\?date=(.+)$/);
       if (day) return reply(200, days[day[1]] ?? dayOf(day[1], []));
+      if (url.endsWith("/closures") && method === "GET")
+        return reply(200, closed);
+      if (url.endsWith("/closures") && method === "POST") {
+        const body = JSON.parse(String(init.body));
+        sent.push({ method, url, body });
+        if (refuse) return reply(409, { error: refuse, message: "refused" });
+        closed.push({ id: `c${closed.length}`, seatings: [], ...body });
+        return reply(201, { id: "c" });
+      }
+      const closure = url.match(/\/closures\/([^/?]+)$/);
+      if (closure && method === "DELETE") {
+        sent.push({ method, url, body: undefined });
+        closed = closed.filter((c) => c.id !== closure[1]);
+        return new Response(null, { status: 204 });
+      }
       const search = url.match(/\/guests\?q=(.*)$/);
       if (search) {
         const q = decodeURIComponent(search[1]).toLowerCase();
@@ -525,6 +542,14 @@ describe("during service", () => {
     await user.click(
       within(sheet).getByRole("button", { name: "Annuler le service" }),
     );
+    // Then it offers to close the Seating, so no one books it again.
+    expect(
+      await within(sheet).findByText("Fermer aussi le service ?"),
+    ).toBeInTheDocument();
+    await user.type(within(sheet).getByLabelText(/Motif/), "Panne de cuisine");
+    await user.click(
+      within(sheet).getByRole("button", { name: "Fermer le service" }),
+    );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(sent).toEqual([
       {
@@ -532,12 +557,62 @@ describe("during service", () => {
         url: `/api/restaurants/${CHEZ_MARIE}/seatings/cancel`,
         body: { date: today(), starts: "19:00" },
       },
+      {
+        method: "POST",
+        url: `/api/restaurants/${CHEZ_MARIE}/seatings/close`,
+        body: { date: today(), starts: "19:00", note: "Panne de cuisine" },
+      },
     ]);
-    // Nothing to cancel at lunch.
+    // Nothing to cancel at lunch: it can be closed straight away.
     const midi = screen.getByRole("region", { name: "Midi · 12:00–14:30" });
     expect(
       within(midi).queryByRole("button", { name: "Annuler le service" }),
     ).toBeNull();
+    expect(
+      within(midi).getByRole("button", { name: "Fermer le service" }),
+    ).toBeInTheDocument();
+  });
+
+  it("closes days ahead, says when bookings are in the way, and reopens", async () => {
+    tablet([]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Fermetures" }));
+    const sheet = screen.getByRole("dialog", { name: "Fermetures à venir" });
+    expect(
+      await within(sheet).findByText("Aucune fermeture prévue."),
+    ).toBeInTheDocument();
+    const first = within(sheet).getByLabelText("Premier jour");
+    const last = within(sheet).getByLabelText("Dernier jour");
+    await user.clear(first);
+    await user.type(first, "2027-08-01");
+    await user.clear(last);
+    await user.type(last, "2027-08-14");
+    await user.type(within(sheet).getByLabelText(/Motif/), "Congés");
+    refuse = "affects_bookings";
+    await user.click(
+      within(sheet).getByRole("button", { name: "Ajouter une fermeture" }),
+    );
+    expect(await within(sheet).findByRole("alert")).toHaveTextContent(
+      "Des réservations restent sur ces jours : annulez-les d'abord.",
+    );
+    refuse = null;
+    await user.click(
+      within(sheet).getByRole("button", { name: "Ajouter une fermeture" }),
+    );
+    const row = await within(sheet).findByRole("listitem", {
+      name: "Du dimanche 1 août au samedi 14 août",
+    });
+    expect(within(row).getByText("Fermé · Congés")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Rouvrir" }));
+    expect(
+      await within(sheet).findByText("Aucune fermeture prévue."),
+    ).toBeInTheDocument();
+    expect(sent.map((x) => x.method)).toEqual(["POST", "POST", "DELETE"]);
+    expect(sent[1].body).toEqual({
+      first: "2027-08-01",
+      last: "2027-08-14",
+      note: "Congés",
+    });
   });
 
   it("marks bookings that arrive during service as new until opened", async () => {
