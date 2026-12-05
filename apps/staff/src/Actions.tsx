@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import {
   ApiError,
   cancelBooking,
+  cancelSeating,
   changeBooking,
   confirmBooking,
   createBooking,
@@ -603,6 +604,49 @@ export function NewBookingSheet({
           {walkIn ? w.seat : w.book}
         </Button>
       </form>
+      {alert}
+    </Sheet>
+  );
+}
+
+/** Cancels every active Booking of one Seating, after asking. */
+export function SeatingSheet({
+  date,
+  starts,
+  title,
+  count,
+  restaurant,
+  w,
+  onDone,
+  onClose,
+}: {
+  date: string;
+  starts: string;
+  title: string;
+  count: number;
+  restaurant: string;
+  w: Words;
+  onDone: () => void;
+  onClose: () => void;
+}) {
+  const { busy, run, alert } = useAction(w, onDone);
+  return (
+    <Sheet title={w.cancelSeating} w={w} onClose={onClose}>
+      <p className="font-medium">{w.cancelSeatingConfirm(title, count)}</p>
+      <p className="mt-1 text-muted-foreground">{w.cancelSeatingGuests}</p>
+      <div className="mt-6 flex gap-2">
+        <Button
+          variant="destructive"
+          size="lg"
+          disabled={busy}
+          onClick={() => run(() => cancelSeating(restaurant, date, starts))}
+        >
+          {w.cancelSeating}
+        </Button>
+        <Button variant="outline" size="lg" onClick={onClose}>
+          {w.keep}
+        </Button>
+      </div>
       {alert}
     </Sheet>
   );

@@ -159,7 +159,9 @@ The Staff app (6b) is served at `/`: a person logs in, or a tablet is paired wit
 
 The booking actions (6c): a Booking by phone and a walk-in seated now; tapping a Booking to accept or decline it, mark Arrived or No-show, move it to other Tables (free ones only, enough seats), change it, or cancel it after asking; a party too large for any Table is accepted at the Tables Staff choose.
 
-**Demo:** a full evening of service simulated on a tablet.
+For service on a tablet (6d): cancelling a whole Seating, a count of the Bookings to accept, a "New" mark on Bookings that arrive while the day is shown, free Tables per Seating, the screen kept on, installable on the home screen, and back to the start screen when the tablet is unpaired. The pilot cut of M6 is done; Guest records and the Manager screens follow.
+
+**Demo:** a full evening of service simulated on a tablet: `tablr-server evening [date]` fills the demo Restaurant's dinner (online, by phone, an AI Assistant, a party of 10 to accept, notes), then the tablet runs it.
 
 ### M7: AI Assistants and Directory
 
@@ -283,3 +285,5 @@ Taken by Claude while building Phase 1 on its own (agreed on 2026-12-05); each c
 - **D48 (M6, moving Tables):** Staff may move a Booking to any free Tables that together seat the party, including for a Booking already seated; the Guest is not emailed, since where they sit is the Restaurant's business. The day view shows each Booking's Guest as the Restaurant knows them.
 - **D49 (M6, Staff app):** the Staff app speaks French and English for now (the person's language, or the tablet's); Dutch and German follow with the Guest-facing words' translations. A tablet remembers its Restaurant in the browser, and the day it shows is the tablet's own date. The Agency pairs the pilot's tablet from the command line until the Manager screens (later in M6) let a Manager do it.
 - **D50 (M6, actions on a Booking):** Arrived and No-show are offered once the Seating has started; a walk-in is offered on today only, arriving now; cancelling asks once more and says the Guest is emailed when they have an address. A Booking taken by phone gets the Restaurant's first language for its emails until the form offers a choice.
+- **D51 (M6, who is coming):** each Booking keeps the name, phone and email given for it, and Staff see those, not the matched Guest record's: a phone number shared with a Guest Tablr knows under another name showed that other name. Merging or telling apart such Guests waits for Guest records.
+- **D52 (M6, during service):** "New" marks Bookings that appear while the day is shown, except in the read that follows a change made on that tablet, until opened. Cancelling a Seating does not close it to new Bookings; closing stays a Manager setting.

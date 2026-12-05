@@ -44,6 +44,15 @@ const fr = {
   } satisfies Record<Status, string>,
   arrived: "Arrivé",
   noShow: "Absent",
+  toAccept: (n: number) => `${n} à accepter`,
+  newMark: "Nouveau",
+  freeTables: (n: number) =>
+    `${n} table${n > 1 ? "s" : ""} libre${n > 1 ? "s" : ""}`,
+  cancelSeating: "Annuler le service",
+  cancelSeatingConfirm: (seating: string, n: number) =>
+    `Annuler ${n > 1 ? `les ${n} réservations` : "la réservation"} de ${seating} ?`,
+  cancelSeatingGuests:
+    "Les clients en sont informés par email. Le service reste ouvert aux réservations tant qu'un·e gérant·e ne le ferme pas.",
   close: "Fermer",
   newBooking: "Réservation",
   walkInButton: "Client sans réservation",
@@ -132,6 +141,14 @@ const en: Words = {
   },
   arrived: "Arrived",
   noShow: "No-show",
+  toAccept: (n) => `${n} to accept`,
+  newMark: "New",
+  freeTables: (n) => `${n} free table${n === 1 ? "" : "s"}`,
+  cancelSeating: "Cancel the Seating",
+  cancelSeatingConfirm: (seating, n) =>
+    `Cancel ${n === 1 ? "the booking" : `all ${n} bookings`} of ${seating}?`,
+  cancelSeatingGuests:
+    "Their Guests are told by email. The Seating stays open for booking until a Manager closes it.",
   close: "Close",
   newBooking: "Booking",
   walkInButton: "Walk-in",

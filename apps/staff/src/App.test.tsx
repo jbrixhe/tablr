@@ -198,7 +198,7 @@ describe("the Staff app", () => {
       name: "Dinner · 19:00–23:00",
     });
     expect(
-      within(dinner).getByText("8 covers · 3 bookings"),
+      within(dinner).getByText("8 covers · 3 bookings · 0 free tables"),
     ).toBeInTheDocument();
     const rows = within(dinner).getAllByRole("listitem");
     expect(rows.map((r) => r.getAttribute("aria-label"))).toEqual([
@@ -464,5 +464,85 @@ describe("booking actions", () => {
     expect(
       screen.queryByRole("button", { name: "Client sans réservation" }),
     ).toBeNull();
+  });
+});
+
+describe("during service", () => {
+  const tablet = (bookings: StaffBooking[]) => {
+    localStorage.setItem("tablr.device", CHEZ_MARIE);
+    pairedWith = CHEZ_MARIE;
+    days[CHEZ_MARIE] = dayOf("Chez Marie", bookings);
+    render(<App />);
+  };
+
+  it("counts the bookings waiting for an answer", async () => {
+    tablet([
+      booking({ status: "pending", name: "A" }),
+      booking({ status: "pending", name: "B", arrival: "20:00" }),
+      booking({ name: "C", arrival: "20:30" }),
+    ]);
+    expect(await screen.findByText("2 à accepter")).toBeInTheDocument();
+  });
+
+  it("cancels a whole seating after asking", async () => {
+    tablet([
+      booking({ name: "A" }),
+      booking({ name: "B", arrival: "20:00", status: "cancelled" }),
+    ]);
+    const soir = await screen.findByRole("region", {
+      name: "Soir · 19:00–23:00",
+    });
+    const user = userEvent.setup();
+    await user.click(
+      within(soir).getByRole("button", { name: "Annuler le service" }),
+    );
+    const sheet = screen.getByRole("dialog");
+    expect(
+      within(sheet).getByText("Annuler la réservation de Soir · 19:00–23:00 ?"),
+    ).toBeInTheDocument();
+    await user.click(
+      within(sheet).getByRole("button", { name: "Annuler le service" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toEqual([
+      {
+        method: "POST",
+        url: `/api/restaurants/${CHEZ_MARIE}/seatings/cancel`,
+        body: { date: today(), starts: "19:00" },
+      },
+    ]);
+    // Nothing to cancel at lunch.
+    const midi = screen.getByRole("region", { name: "Midi · 12:00–14:30" });
+    expect(
+      within(midi).queryByRole("button", { name: "Annuler le service" }),
+    ).toBeNull();
+  });
+
+  it("marks bookings that arrive during service as new until opened", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      tablet([booking({ name: "Already There" })]);
+      await screen.findByText("Already There");
+      expect(screen.queryByText("Nouveau")).toBeNull();
+      days[CHEZ_MARIE].bookings.push(
+        booking({ name: "Just Booked", arrival: "20:00" }),
+      );
+      await vi.advanceTimersByTimeAsync(30_000);
+      const row = await screen.findByRole("listitem", {
+        name: "20:00 Just Booked",
+      });
+      expect(within(row).getByText("Nouveau")).toBeInTheDocument();
+      expect(
+        within(
+          screen.getByRole("listitem", { name: "19:30 Already There" }),
+        ).queryByText("Nouveau"),
+      ).toBeNull();
+      await userEvent
+        .setup({ advanceTimers: vi.advanceTimersByTime })
+        .click(within(row).getByRole("button"));
+      expect(within(row).queryByText("Nouveau")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

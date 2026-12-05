@@ -16,7 +16,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DayBooking {
     pub booking: Booking,
-    /// The Guest's name; none for a walk-in without details.
+    /// The name given for the Booking; none for a walk-in without details.
     pub name: Option<String>,
     pub phone: Option<String>,
     pub email: Option<String>,
@@ -68,10 +68,11 @@ async fn read(
         String,
         String,
     );
-    // Staff see the Guest the Booking belongs to (the name and address typed
-    // for one Booking stay with the emails, D41).
+    // Staff see who is coming: the details given for this Booking, else
+    // (Bookings from before they were kept) the Guest's (D51).
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT b.id, g.name, g.phone, g.email, b.note, b.channel, b.language
+        "SELECT b.id, COALESCE(b.contact_name, g.name), COALESCE(b.contact_phone, g.phone),
+                COALESCE(b.contact_email, g.email), b.note, b.channel, b.language
          FROM bookings b
          LEFT JOIN guests g ON g.id = b.guest_id
          WHERE ($1::date IS NULL OR b.seating_date = $1::date)
