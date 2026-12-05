@@ -26,13 +26,13 @@ async fn two_restaurants(pool: PgPool) -> (Db, RestaurantId, RestaurantId) {
     let (a, b) = (RestaurantId::new(), RestaurantId::new());
     let mut tx = db.begin_privileged(&JOB).await.unwrap();
     for sql in [
-        "CREATE TABLE guests (restaurant_id uuid NOT NULL, name text NOT NULL)",
-        "SELECT isolate_by_restaurant('guests')",
+        "CREATE TABLE probe_rows (restaurant_id uuid NOT NULL, name text NOT NULL)",
+        "SELECT isolate_by_restaurant('probe_rows')",
     ] {
         sqlx::query(sql).execute(&mut *tx).await.unwrap();
     }
     for (restaurant, name) in [(a, "Marie Dupont"), (b, "Jan Peeters")] {
-        sqlx::query("INSERT INTO guests VALUES ($1, $2)")
+        sqlx::query("INSERT INTO probe_rows VALUES ($1, $2)")
             .bind(restaurant)
             .bind(name)
             .execute(&mut *tx)
@@ -45,7 +45,7 @@ async fn two_restaurants(pool: PgPool) -> (Db, RestaurantId, RestaurantId) {
 
 async fn names_seen_by(db: &Db, actor: &Actor) -> Vec<String> {
     let mut tx = db.begin(actor).await.unwrap();
-    sqlx::query_scalar("SELECT name FROM guests ORDER BY name")
+    sqlx::query_scalar("SELECT name FROM probe_rows ORDER BY name")
         .fetch_all(&mut *tx)
         .await
         .unwrap()
@@ -63,11 +63,12 @@ async fn a_forgotten_filter_still_finds_nothing_elsewhere(pool: PgPool) {
     // Even asking for the other Restaurant by id returns nothing.
     let (db, a, b) = two_restaurants(pool).await;
     let mut tx = db.begin(&member_of(a)).await.unwrap();
-    let found: Vec<String> = sqlx::query_scalar("SELECT name FROM guests WHERE restaurant_id = $1")
-        .bind(b)
-        .fetch_all(&mut *tx)
-        .await
-        .unwrap();
+    let found: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM probe_rows WHERE restaurant_id = $1")
+            .bind(b)
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
     assert!(found.is_empty());
 }
 
@@ -75,7 +76,7 @@ async fn a_forgotten_filter_still_finds_nothing_elsewhere(pool: PgPool) {
 async fn an_actor_cannot_write_into_another_restaurant(pool: PgPool) {
     let (db, a, b) = two_restaurants(pool).await;
     let mut tx = db.begin(&member_of(a)).await.unwrap();
-    let err = sqlx::query("INSERT INTO guests VALUES ($1, 'Intruder')")
+    let err = sqlx::query("INSERT INTO probe_rows VALUES ($1, 'Intruder')")
         .bind(b)
         .execute(&mut *tx)
         .await
@@ -90,12 +91,12 @@ async fn an_actor_cannot_write_into_another_restaurant(pool: PgPool) {
 async fn an_actor_cannot_change_or_delete_another_restaurants_rows(pool: PgPool) {
     let (db, a, _) = two_restaurants(pool).await;
     let mut tx = db.begin(&member_of(a)).await.unwrap();
-    let updated = sqlx::query("UPDATE guests SET name = 'Changed'")
+    let updated = sqlx::query("UPDATE probe_rows SET name = 'Changed'")
         .execute(&mut *tx)
         .await
         .unwrap()
         .rows_affected();
-    let deleted = sqlx::query("DELETE FROM guests")
+    let deleted = sqlx::query("DELETE FROM probe_rows")
         .execute(&mut *tx)
         .await
         .unwrap()
@@ -108,7 +109,7 @@ async fn an_actor_cannot_change_or_delete_another_restaurants_rows(pool: PgPool)
 async fn an_actor_cannot_move_a_row_to_another_restaurant(pool: PgPool) {
     let (db, a, b) = two_restaurants(pool).await;
     let mut tx = db.begin(&member_of(a)).await.unwrap();
-    let err = sqlx::query("UPDATE guests SET restaurant_id = $1")
+    let err = sqlx::query("UPDATE probe_rows SET restaurant_id = $1")
         .bind(b)
         .execute(&mut *tx)
         .await
@@ -127,7 +128,7 @@ async fn without_a_restaurant_every_isolated_table_looks_empty(pool: PgPool) {
         .execute(&mut *tx)
         .await
         .unwrap();
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM guests")
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM probe_rows")
         .fetch_one(&mut *tx)
         .await
         .unwrap();
@@ -160,7 +161,7 @@ async fn the_scope_ends_with_the_transaction(pool: PgPool) {
 async fn the_privileged_path_sees_every_restaurant(pool: PgPool) {
     let (db, _, _) = two_restaurants(pool).await;
     let mut tx = db.begin_privileged(&JOB).await.unwrap();
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM guests")
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM probe_rows")
         .fetch_one(&mut *tx)
         .await
         .unwrap();

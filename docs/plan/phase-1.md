@@ -94,6 +94,10 @@ The heart of Tablr. Built and tested without any UI.
 - **Guests (Q75):** within a Restaurant, the same email or phone number (stored as +32…) means the same Guest; if they point to different Guests, the email wins; nothing is merged automatically. Walk-ins without details stay anonymous.
 - **One Booking per Seating online (Q76):** a Guest with an active Booking in a Seating is offered to change it instead; Staff may make several.
 - **Largest Online Party (Q77):** a booking rule, default 20; Guests above it are asked to call. Staff are not limited.
+- **Guest details (Q78):** online, a name, email and phone number are required; Staff need a name, or nothing for a walk-in. Phone numbers without a country code are read in the Restaurant's country.
+- **Staff Bookings** are Confirmed, even from the Approval Threshold; a party too large for any Table is Confirmed without Tables, placed by Staff later.
+- **Pending deadline:** declined automatically 24 hours after the request or 2 hours before the Seating, whichever is first, but never less than 30 minutes after the request.
+- **One at a time:** Bookings of one Restaurant and day are made one after another (a transaction-level lock); the exclusion constraint on holds remains the last line of defence.
 - **Oversized parties (Q71):** a Party Size no Table or Combination seats becomes a Pending Booking without Tables instead of "no availability"; Staff give it Tables (or decline it) when they confirm. Below that, the Approval Threshold (default 8, can be switched off) makes fitting parties Pending with their Tables held.
 - **Holds (ADR 0001):** a Booking holds each of its Tables for its Hold Period (today the whole Seating), one row per Table with a time range. An exclusion constraint on (Table, overlapping Hold Period), limited to active holds, makes double booking impossible, including two Combinations sharing a Table.
 - **Lifecycle:** Unverified (expires after 15 minutes) → Pending (declined automatically after 24 hours or 2 hours before the Seating) or Confirmed → Cancelled or Declined; outcomes Arrived and No-show. Holds are released when a Booking leaves the active states.
