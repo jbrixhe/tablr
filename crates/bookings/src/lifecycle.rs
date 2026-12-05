@@ -190,6 +190,40 @@ pub async fn record_outcome(
     finish(tx, id).await
 }
 
+/// Cancels every active Booking of one Seating (the Seating of `date` that
+/// starts at `starts`), for example before closing it, and frees their
+/// Tables. Returns the Bookings cancelled, so their Guests can be told.
+/// Staff only.
+pub async fn cancel_seating(
+    db: &Db,
+    actor: &Actor,
+    date: jiff::civil::Date,
+    starts: Timestamp,
+    now: Timestamp,
+) -> Result<Vec<BookingId>, BookingError> {
+    require_staff(actor)?;
+    let mut tx = db.begin(actor).await?;
+    lock_day(&mut tx, date).await?;
+    let ids: Vec<BookingId> = sqlx::query_scalar(
+        "UPDATE bookings
+         SET status = 'cancelled', expires_at = NULL, status_changed_at = $3::timestamptz
+         WHERE seating_date = $1::date AND seating_starts = $2::timestamptz
+           AND status IN ('unverified', 'pending', 'confirmed') AND outcome IS NULL
+         RETURNING id",
+    )
+    .bind(date.to_string())
+    .bind(starts.to_string())
+    .bind(now.to_string())
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE booking_holds SET active = false WHERE booking_id = ANY($1) AND active")
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(ids)
+}
+
 /// What [`expire_due`] ended.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Ended {
