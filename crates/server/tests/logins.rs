@@ -848,3 +848,98 @@ async fn a_manager_changes_the_rules_and_weekly_schedule_after_confirming(pool: 
         .await;
     assert_eq!(bad_day.status, StatusCode::BAD_REQUEST);
 }
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn a_confirmed_manager_sets_up_tables_and_the_profile(pool: PgPool) {
+    let w = world(pool).await;
+    let cookie = w.log_in(marie()).await.unwrap();
+    let base = format!("/api/restaurants/{}", w.restaurant);
+    let c = session(&cookie);
+    use serde_json::json;
+    let send = |method: &'static str, path: String, body: Option<Value>| {
+        let c = c.clone();
+        let w = &w;
+        async move { w.send(method, &path, Some(&c), body, &[]).await }
+    };
+
+    let area = send(
+        "POST",
+        format!("{base}/areas"),
+        Some(json!({ "name": { "fr": "Terrasse" } })),
+    )
+    .await;
+    assert_eq!(area.status, StatusCode::CREATED, "{:?}", area.body);
+    let area = area.body["id"].as_str().unwrap().to_owned();
+    let mut tables = vec![];
+    for name in ["T1", "T2"] {
+        let t = send(
+            "POST",
+            format!("{base}/tables"),
+            Some(json!({ "area": area, "name": name, "min": 2, "max": 4 })),
+        )
+        .await;
+        assert_eq!(t.status, StatusCode::CREATED, "{:?}", t.body);
+        tables.push(t.body["id"].as_str().unwrap().to_owned());
+    }
+    let taken = send(
+        "POST",
+        format!("{base}/tables"),
+        Some(json!({ "area": area, "name": "T1", "min": 2, "max": 4 })),
+    )
+    .await;
+    assert_eq!(taken.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let both = send(
+        "POST",
+        format!("{base}/combinations"),
+        Some(json!({ "name": "T1+T2", "tables": tables, "min": 5, "max": 8 })),
+    )
+    .await;
+    assert_eq!(both.status, StatusCode::CREATED, "{:?}", both.body);
+    let resized = send(
+        "PATCH",
+        format!("{base}/tables/{}", tables[0]),
+        Some(json!({ "min": 1, "max": 2 })),
+    )
+    .await;
+    assert_eq!(resized.status, StatusCode::NO_CONTENT);
+    let layout = send("GET", format!("{base}/layout"), None).await;
+    assert_eq!(layout.body["languages"][0], "fr");
+    assert_eq!(
+        layout.body["tables"][0]["party_sizes"],
+        json!({ "min": 1, "max": 2 })
+    );
+    assert_eq!(layout.body["combinations"][0]["name"], "T1+T2");
+    let gone = send(
+        "DELETE",
+        format!("{base}/combinations/{}", both.body["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    let gone = send("DELETE", format!("{base}/tables/{}", tables[1]), None).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    let layout = send("GET", format!("{base}/layout"), None).await;
+    assert_eq!(layout.body["tables"].as_array().unwrap().len(), 1);
+    assert_eq!(layout.body["combinations"], json!([]));
+
+    let view = send("GET", format!("{base}/profile?lang=en"), None).await;
+    assert!(
+        view.body["cuisines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["key"] == "belgian" && c["label"] == "Belgian")
+    );
+    let mut p = view.body["profile"].clone();
+    p["cuisines"] = json!(["belgian"]);
+    p["price_range"] = json!(2);
+    p["speciality"] = json!({ "fr": "Moules-frites toute l'année" });
+    p["phone"] = json!(" +32 2 512 00 00 ");
+    let saved = send("PUT", format!("{base}/profile?lang=fr"), Some(p.clone())).await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    assert_eq!(saved.body["profile"]["cuisines"], json!(["belgian"]));
+    assert_eq!(saved.body["profile"]["phone"], "+32 2 512 00 00");
+    p["cuisines"] = json!(["martian"]);
+    let refused = send("PUT", format!("{base}/profile"), Some(p)).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+}

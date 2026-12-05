@@ -12,6 +12,7 @@ pub mod public;
 pub mod rebuild;
 pub mod seed;
 pub mod setup;
+pub mod setup_layout;
 pub mod site;
 pub mod staff;
 pub mod telemetry;

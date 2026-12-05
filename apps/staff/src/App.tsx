@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@tablr/ui/components/button";
 import { ApiError, logOut, pair, session, type Session } from "./api";
 import { DayView } from "./Day";
-import { Settings, type Section } from "./Settings";
+import { SECTIONS, Settings, type Section } from "./Settings";
 import { chooseLanguage, words, type Language } from "./i18n";
 
 /** Where a person's last chosen Restaurant is remembered. */
@@ -75,7 +75,7 @@ function PersonDay({
   // back to them.
   const [settings, setSettings] = useState<Section | null>(() => {
     const s = new URLSearchParams(location.search).get("settings");
-    return s === "rules" || s === "schedule" ? s : null;
+    return SECTIONS.find((x) => x === s) ?? null;
   });
   const showSettings = (s: Section | null) => {
     const url = new URL(location.href);

@@ -554,3 +554,27 @@ async fn the_tablet_reads_the_rules_and_schedule_but_cannot_change_them(pool: Pg
     let (status, _) = t.call("PUT", "/schedule/1", Some(json!([]))).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn the_tablet_reads_the_layout_and_profile_but_cannot_change_them(pool: PgPool) {
+    let t = tablet(pool).await;
+    let (status, layout) = t.call("GET", "/layout", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let table = layout["tables"][0]["id"].as_str().unwrap().to_owned();
+    let (status, _) = t
+        .call(
+            "PATCH",
+            &format!("/tables/{table}"),
+            Some(json!({ "min": 1, "max": 9 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = t.call("DELETE", &format!("/tables/{table}"), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, view) = t.call("GET", "/profile", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = t
+        .call("PUT", "/profile", Some(view["profile"].clone()))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

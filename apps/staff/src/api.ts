@@ -343,6 +343,121 @@ export function changeDay(
   );
 }
 
+export type Sizes = { min: number; max: number };
+
+export type Layout = {
+  /** Area names are given in these; the first is required. */
+  languages: string[];
+  areas: { id: string; name: Translated }[];
+  tables: { id: string; area: string; name: string; party_sizes: Sizes }[];
+  combinations: {
+    id: string;
+    area: string;
+    name: string;
+    party_sizes: Sizes;
+    tables: string[];
+  }[];
+};
+
+const setup = (restaurant: string) => `/api/restaurants/${restaurant}`;
+
+export function layout(restaurant: string): Promise<Layout> {
+  return call("GET", `${setup(restaurant)}/layout`);
+}
+
+export function addArea(
+  restaurant: string,
+  name: Translated,
+): Promise<unknown> {
+  return call("POST", `${setup(restaurant)}/areas`, { name });
+}
+
+export function addTable(
+  restaurant: string,
+  area: string,
+  name: string,
+  sizes: Sizes,
+): Promise<unknown> {
+  return call("POST", `${setup(restaurant)}/tables`, { area, name, ...sizes });
+}
+
+export function resizeTable(
+  restaurant: string,
+  table: string,
+  sizes: Sizes,
+): Promise<void> {
+  return call("PATCH", `${setup(restaurant)}/tables/${table}`, sizes);
+}
+
+export function removeTable(restaurant: string, table: string): Promise<void> {
+  return call("DELETE", `${setup(restaurant)}/tables/${table}`);
+}
+
+export function addCombination(
+  restaurant: string,
+  name: string,
+  tables: string[],
+  sizes: Sizes,
+): Promise<unknown> {
+  return call("POST", `${setup(restaurant)}/combinations`, {
+    name,
+    tables,
+    ...sizes,
+  });
+}
+
+export function removeCombination(
+  restaurant: string,
+  id: string,
+): Promise<void> {
+  return call("DELETE", `${setup(restaurant)}/combinations/${id}`);
+}
+
+export type Profile = {
+  cuisines: string[];
+  features: string[];
+  /** 1 (€) to 4 (€€€€). */
+  price_range: number | null;
+  speciality: Translated;
+  description: Translated;
+  address: {
+    street: string;
+    postcode: string;
+    city: string;
+    country: string;
+  } | null;
+  location: { latitude: number; longitude: number } | null;
+  phone: string | null;
+  email: string | null;
+  website: string | null;
+  listed: boolean;
+  booking_note: Translated;
+  confirmation_note: Translated;
+  cancellation_policy: Translated;
+};
+
+export type ProfileView = {
+  profile: Profile;
+  languages: string[];
+  cuisines: { key: string; label: string }[];
+  features: { key: string; label: string }[];
+};
+
+export function profile(
+  restaurant: string,
+  lang: string,
+): Promise<ProfileView> {
+  return call("GET", `${setup(restaurant)}/profile?lang=${lang}`);
+}
+
+export function changeProfile(
+  restaurant: string,
+  lang: string,
+  p: Profile,
+): Promise<ProfileView> {
+  return call("PUT", `${setup(restaurant)}/profile?lang=${lang}`, p);
+}
+
 /** Sends a person to confirm who they are, then back here. */
 export function confirmIdentity(lang: string): void {
   const back = location.pathname + location.search;
