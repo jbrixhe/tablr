@@ -117,6 +117,38 @@ pub async fn cancel(
     finish(tx, actor, "booking.cancelled", id).await
 }
 
+/// Moves an active Booking to other Tables of its Seating, e.g. to put two
+/// parties together or a Guest by the window. The Tables must together seat
+/// the party and be free. Staff only; the Guest is not told (where they sit
+/// is the Restaurant's business).
+pub async fn move_tables(
+    db: &Db,
+    actor: &Actor,
+    id: BookingId,
+    tables: Vec<TableId>,
+    now: Timestamp,
+) -> Result<Booking, BookingError> {
+    require_staff(actor)?;
+    let mut tx = begin_locked(db, actor, id).await?;
+    let b = load(&mut tx, id, true).await?;
+    if !b.status.is_active() || b.outcome == Some(Outcome::NoShow) || b.seating.ends <= now {
+        return Err(BookingError::NotNow(b.status));
+    }
+    // Replaced, as a change of Seating replaces them: the Booking's Tables
+    // are the new ones.
+    sqlx::query("DELETE FROM booking_holds WHERE booking_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    give_tables(&mut tx, &b, &tables).await?;
+    // Chosen by hand: no longer one of the Restaurant's Table Combinations.
+    sqlx::query("UPDATE bookings SET combination_id = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    finish(tx, actor, "booking.tables_moved", id).await
+}
+
 /// The Guest confirms an AI Assistant's Booking from the email: it becomes
 /// Confirmed, or Pending if the party needs Staff approval. Too late, and it
 /// is Expired instead.
