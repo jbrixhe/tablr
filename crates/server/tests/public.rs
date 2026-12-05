@@ -446,3 +446,163 @@ async fn a_restaurant_website_gets_its_schema_org_data(pool: PgPool) {
         )
     );
 }
+
+/// Another Restaurant, with its Profile.
+async fn another(db: &Db, name: &str, profile: tablr_restaurants::profile::Profile) {
+    use tablr_platform::actor::Privileged;
+    use tablr_restaurants::{
+        layout::{NewRestaurant, create_restaurant},
+        profile::set_profile,
+    };
+    let agency = tablr_server::admin::agency(db, None, "agence@tablr.test", "Agence")
+        .await
+        .unwrap();
+    let r = create_restaurant(
+        db,
+        &Privileged::Agency { person: agency },
+        NewRestaurant {
+            name: name.into(),
+            time_zone: None,
+            languages: None,
+        },
+    )
+    .await
+    .unwrap();
+    let actor = Actor {
+        restaurant: r.id,
+        who: Who::Agency { person: agency },
+        confirmed: true,
+    };
+    set_profile(db, &actor, profile).await.unwrap();
+}
+
+#[sqlx::test(migrator = "tablr_platform::db::MIGRATOR")]
+async fn an_ai_assistant_finds_restaurants_in_the_directory(pool: PgPool) {
+    use tablr_restaurants::profile::{Address, Location, Profile};
+    let db = Db::from_pool(pool.clone());
+    let place = |city: &str, latitude, longitude| {
+        (
+            Some(Address {
+                street: "Rue 1".into(),
+                postcode: "4000".into(),
+                city: city.into(),
+                country: "BE".into(),
+            }),
+            Some(Location {
+                latitude,
+                longitude,
+            }),
+        )
+    };
+    let (address, location) = place("Liège", 50.6326, 5.5797);
+    another(
+        &db,
+        "Chez Marie",
+        Profile {
+            cuisines: vec!["french".into()],
+            price_range: Some(3),
+            address,
+            location,
+            ..Profile::default()
+        },
+    )
+    .await;
+    let (address, location) = place("Ixelles", 50.8275, 4.3725);
+    another(
+        &db,
+        "Brasserie Ça Va",
+        Profile {
+            cuisines: vec!["belgian".into()],
+            features: vec!["terrace".into()],
+            price_range: Some(2),
+            address,
+            location,
+            ..Profile::default()
+        },
+    )
+    .await;
+    let (address, location) = place("Ixelles", 50.83, 4.37);
+    another(
+        &db,
+        "Le Secret",
+        Profile {
+            listed: false,
+            address,
+            location,
+            ..Profile::default()
+        },
+    )
+    .await;
+    let w = world(pool).await;
+    let find = |q: &'static str| {
+        let app = w.app.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::get(format!("/api/public/directory?{q}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            (status, body)
+        }
+    };
+    let names = |body: &Value| -> Vec<String> {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // The demo Restaurant stays out of the Directory.
+    assert!(names(&find("name=demo").await.1).is_empty());
+    let (status, cava) = find("name=ca%20va&lang=fr").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(names(&cava), ["Brasserie Ça Va"]);
+    let cava = &cava[0];
+    assert_eq!(
+        cava["cuisines"][0],
+        json!({ "key": "belgian", "label": "Belge" })
+    );
+    assert_eq!(cava["address"]["city"], "Ixelles");
+    let id = cava["id"].as_str().unwrap();
+    assert_eq!(
+        cava["booking_link"],
+        format!("http://localhost:8000/book/{id}")
+    );
+    assert_eq!(
+        cava["api"],
+        format!("http://localhost:8000/api/public/restaurants/{id}")
+    );
+
+    assert_eq!(names(&find("city=liege").await.1), ["Chez Marie"]);
+    assert_eq!(
+        names(&find("city=IXELLES").await.1),
+        ["Brasserie Ça Va"],
+        "Le Secret opted out"
+    );
+    assert_eq!(names(&find("name=secret").await.1), Vec::<String>::new());
+    assert_eq!(
+        names(&find("cuisine=belgian&features=terrace").await.1),
+        ["Brasserie Ça Va"]
+    );
+    assert!(names(&find("features=terrace,garden").await.1).is_empty());
+    assert_eq!(names(&find("price_at_most=2").await.1), ["Brasserie Ça Va"]);
+
+    // From the Grand-Place: the demo is close, Liège is not.
+    let (_, near) = find("near=50.8467,4.3525").await;
+    assert_eq!(names(&near), ["Brasserie Ça Va"]);
+    assert!(near[0]["distance_km"].as_f64().unwrap() < 5.0);
+    assert_eq!(
+        names(&find("near=50.8467,4.3525&within_km=120").await.1),
+        ["Brasserie Ça Va", "Chez Marie"]
+    );
+
+    assert_eq!(find("near=here").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(find("price_at_most=9").await.0, StatusCode::BAD_REQUEST);
+}

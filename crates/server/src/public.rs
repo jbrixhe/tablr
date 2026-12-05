@@ -57,12 +57,153 @@ pub fn routes() -> OpenApiRouter<AppState> {
             header::ACCEPT_LANGUAGE,
         ]);
     OpenApiRouter::new()
+        .routes(routes!(directory))
         .routes(routes!(restaurant_info))
         .routes(routes!(availability))
         .routes(routes!(book))
         .routes(routes!(my_booking, change_my_booking, cancel_my_booking))
         .routes(routes!(verify_my_booking))
         .layer(cors)
+}
+
+#[derive(Deserialize, IntoParams)]
+struct DirectoryQuery {
+    /// Part of the Restaurant's name; case and accents do not matter.
+    name: Option<String>,
+    /// The city, e.g. `Liège` (or `liege`).
+    city: Option<String>,
+    /// A cuisine key from `cuisines` in any listing, e.g. `belgian`.
+    cuisine: Option<String>,
+    /// At most this price range: 1 (€) to 4 (€€€€).
+    price_at_most: Option<i16>,
+    /// Feature keys, comma-separated, all required: `terrace,vegan_options`.
+    features: Option<String>,
+    /// Near a point, `50.8467,4.3525` (latitude,longitude): nearest first.
+    near: Option<String>,
+    /// With `near`: at most this far, in km. Default 10.
+    within_km: Option<f64>,
+    /// Labels' language: `fr`, `nl`, `en` (default) or `de`.
+    lang: Option<String>,
+}
+
+/// A key of Tablr's lists with its label.
+#[derive(Serialize, ToSchema)]
+struct Labelled {
+    key: String,
+    label: String,
+}
+
+/// A Restaurant found in the Directory, with what to do next.
+#[derive(Serialize, ToSchema)]
+struct DirectoryListing {
+    #[schema(value_type = String)]
+    id: RestaurantId,
+    name: String,
+    /// Languages the Restaurant serves Guests in; the first is its own.
+    languages: Vec<String>,
+    cuisines: Vec<Labelled>,
+    features: Vec<Labelled>,
+    /// 1 (€) to 4 (€€€€).
+    price_range: Option<i16>,
+    #[schema(value_type = Object)]
+    speciality: Translated,
+    #[schema(value_type = Object)]
+    description: Translated,
+    #[schema(value_type = Option<Object>)]
+    address: Option<tablr_restaurants::profile::Address>,
+    #[schema(value_type = Option<Object>)]
+    location: Option<tablr_restaurants::profile::Location>,
+    phone: Option<String>,
+    website: Option<String>,
+    /// From `near`.
+    distance_km: Option<f64>,
+    /// Hand this to the Guest to book themselves: add `?date=2027-01-15&party=4`.
+    booking_link: String,
+    /// Or book on their behalf: `GET {api}/availability`, then `POST {api}/bookings`.
+    api: String,
+}
+
+/// Finds Restaurants by name, city, cuisine, price range, features or
+/// distance (at most 20). Restaurants that opted out are never listed.
+#[utoipa::path(get, path = "/api/public/directory", tag = "public",
+    params(DirectoryQuery),
+    responses((status = 200, body = Vec<DirectoryListing>), (status = 400, body = ErrorBody)))]
+async fn directory(
+    State(state): State<AppState>,
+    Query(q): Query<DirectoryQuery>,
+) -> Result<Json<Vec<DirectoryListing>>, ApiError> {
+    use tablr_restaurants::profile::{CUISINES, FEATURES, Location, label};
+    let near = match q.near.as_deref() {
+        None => None,
+        Some(p) => {
+            let bad =
+                || ApiError::BadRequest("near is latitude,longitude, e.g. 50.8467,4.3525".into());
+            let (lat, lng) = p.split_once(',').ok_or_else(bad)?;
+            let latitude: f64 = lat.trim().parse().map_err(|_| bad())?;
+            let longitude: f64 = lng.trim().parse().map_err(|_| bad())?;
+            if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+                return Err(bad());
+            }
+            Some(Location {
+                latitude,
+                longitude,
+            })
+        }
+    };
+    if q.price_at_most.is_some_and(|p| !(1..=4).contains(&p)) {
+        return Err(ApiError::BadRequest("price_at_most is 1 to 4".into()));
+    }
+    let search = tablr_directory::Search {
+        name: q.name,
+        city: q.city,
+        cuisine: q.cuisine,
+        price_at_most: q.price_at_most,
+        features: q
+            .features
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        near,
+        within_km: near.map(|_| q.within_km.unwrap_or(10.0)),
+    };
+    let lang = q.lang.unwrap_or_else(|| "en".into());
+    let labelled = |list: &'static [(&'static str, [&'static str; 4])], keys: Vec<String>| {
+        keys.into_iter()
+            .map(|key| Labelled {
+                label: label(list, &key, &lang).unwrap_or_default().to_owned(),
+                key,
+            })
+            .collect()
+    };
+    let api_base = state.public_url.trim_end_matches('/').to_owned();
+    let found = tablr_directory::search(&state.db, &search)
+        .await
+        .map_err(|e| ApiError::Setup(tablr_restaurants::SetupError::Database(e)))?;
+    Ok(Json(
+        found
+            .into_iter()
+            .map(|l| DirectoryListing {
+                booking_link: crate::site::booking_link(&state, l.id),
+                api: format!("{api_base}/api/public/restaurants/{}", l.id),
+                id: l.id,
+                name: l.name,
+                languages: l.languages,
+                cuisines: labelled(CUISINES, l.cuisines),
+                features: labelled(FEATURES, l.features),
+                price_range: l.price_range,
+                speciality: l.speciality,
+                description: l.description,
+                address: l.address,
+                location: l.location,
+                phone: l.phone,
+                website: l.website,
+                distance_km: l.distance_km,
+            })
+            .collect(),
+    ))
 }
 
 /// The public Actor of the Restaurant in the path.
